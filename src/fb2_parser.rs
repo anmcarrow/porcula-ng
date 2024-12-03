@@ -1,6 +1,7 @@
 use crate::types::*;
 use base64::{engine::general_purpose::STANDARD_NO_PAD as base64engine, Engine};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
+use quick_xml::encoding::Decoder;
 use quick_xml::events::attributes::{Attribute, Attributes};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::QName;
@@ -35,13 +36,9 @@ fn get_attr_raw<'a>(name: &[u8], attrs: &'a mut Attributes) -> Option<Attribute<
         a.key.local_name().as_ref().eq(name))
 }
 
-fn get_attr_string(
-    name: &str,
-    attrs: &mut Attributes,
-    xml: &quick_xml::Reader<&[u8]>,
-) -> Option<String> {
+fn get_attr_string(name: &str, attrs: &mut Attributes, decoder: Decoder) -> Option<String> {
     match get_attr_raw(name.as_bytes(), attrs) {
-        Some(a) => match a.decode_and_unescape_value(xml) {
+        Some(a) => match a.decode_and_unescape_value(decoder) {
             Ok(x) => Some(x.to_string()),
             _ => None,
         },
@@ -52,7 +49,11 @@ fn get_attr_string(
 fn format_xml_error<T: std::fmt::Debug>(error: T, reader: &Reader<&[u8]>) -> String {
     let end_pos = reader.buffer_position();
     let buf: &[u8] = reader.get_ref();
-    let end_pos = if end_pos >= buf.len() { 0 } else { end_pos };
+    let end_pos = if (end_pos as usize) >= buf.len() {
+        0
+    } else {
+        end_pos as usize
+    };
     let mut line = 1;
     let mut column = 0;
     for c in buf[0..end_pos].iter() {
@@ -213,7 +214,7 @@ impl BookFormat for Fb2BookFormat {
                                 b"date" => {
                                     tag = e.local_name().as_ref().into();
                                     if let Some(a) =
-                                        get_attr_string("value", &mut e.attributes(), &xml)
+                                        get_attr_string("value", &mut e.attributes(), xml.decoder())
                                     {
                                         date.push(a);
                                     }
@@ -226,12 +227,16 @@ impl BookFormat for Fb2BookFormat {
                                 for i in e.attributes().filter_map(|x| x.ok()) {
                                     match i.key.as_ref() {
                                         b"name" => {
-                                            if let Ok(name) = i.decode_and_unescape_value(&xml) {
+                                            if let Ok(name) =
+                                                i.decode_and_unescape_value(xml.decoder())
+                                            {
                                                 sequence.push(name.to_string());
                                             }
                                         }
                                         b"number" => {
-                                            if let Ok(number) = i.decode_and_unescape_value(&xml) {
+                                            if let Ok(number) =
+                                                i.decode_and_unescape_value(xml.decoder())
+                                            {
                                                 seqnum.push(
                                                     number.parse::<i64>().unwrap_or_default(),
                                                 );
@@ -242,7 +247,8 @@ impl BookFormat for Fb2BookFormat {
                                 }
                             }
                             b"image" => {
-                                if let Some(v) = get_attr_string("href", &mut e.attributes(), &xml)
+                                if let Some(v) =
+                                    get_attr_string("href", &mut e.attributes(), xml.decoder())
                                 {
                                     // "#link" -> "link"
                                     coverpage_href = v.trim_start_matches('#').to_string();
@@ -294,7 +300,7 @@ impl BookFormat for Fb2BookFormat {
                                 b"author" => mode = XMode::Author(ParentNode::SrcTitleInfo),
                                 b"date" => {
                                     if let Some(a) =
-                                        get_attr_string("value", &mut e.attributes(), &xml)
+                                        get_attr_string("value", &mut e.attributes(), xml.decoder())
                                     {
                                         date.push(a);
                                     }
@@ -389,7 +395,7 @@ impl BookFormat for Fb2BookFormat {
                             match tag.as_slice() {
                                 b"date" => {
                                     if let Some(a) =
-                                        get_attr_string("value", &mut e.attributes(), &xml)
+                                        get_attr_string("value", &mut e.attributes(), xml.decoder())
                                     {
                                         date.push(a);
                                     }
@@ -548,7 +554,7 @@ impl BookFormat for Fb2BookFormat {
                                 XMode::Body(ParentNode::Start)
                             }
                             b"description" => {
-                                description_start = xml.buffer_position();
+                                description_start = xml.buffer_position() as usize;
                                 mode
                             }
                             b"title-info" => XMode::TitleInfo,
@@ -655,7 +661,7 @@ impl BookFormat for Fb2BookFormat {
                     in_book_title = false;
                     match mode {
                         XMode::Start if tag.as_ref() == b"description" => {
-                            description_end = xml.buffer_position();
+                            description_end = xml.buffer_position() as usize;
                             mode
                         }
                         XMode::Binary(_, _) => XMode::Start,
@@ -739,7 +745,9 @@ impl BookFormat for Fb2BookFormat {
                             .with_attributes(vec![Attribute::from(("class", "value"))]),
                     ));
                     for a in e.attributes().flatten() {
-                        let v = a.decode_and_unescape_value(&xml).unwrap_or_default();
+                        let v = a
+                            .decode_and_unescape_value(xml.decoder())
+                            .unwrap_or_default();
                         let txt = format!("{}={} ", String::from_utf8_lossy(a.key.as_ref()), v,);
                         res.push(Event::Text(BytesText::from_escaped(Cow::Owned(txt))));
                     }
