@@ -786,8 +786,8 @@ fn index_start(req: &Request, app: &Application, indexer_process: IndexerProcess
     let mut log_path = index_path.clone();
     log_path.push("index.log");
     let executable = std::env::current_exe().unwrap();
-    let log_file1 = OpenOptions::new().append(true).open(&log_path).unwrap();
-    let log_file2 = OpenOptions::new().append(true).open(&log_path).unwrap();
+    let log_file1 = OpenOptions::new().create(true).append(true).open(&log_path).unwrap();
+    let log_file2 = OpenOptions::new().create(true).append(true).open(&log_path).unwrap();
     let stdout = Stdio::from(log_file1);
     let stderr = Stdio::from(log_file2);
     let child = Command::new(executable)
