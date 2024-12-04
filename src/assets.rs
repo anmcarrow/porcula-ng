@@ -53,6 +53,13 @@ lazy_static! {
             },
         );
         m.insert(
+            "index.html",
+            Asset {
+                content_type: "text/html; charset=utf8",
+                content: include_bytes!("../static/index.html"),
+            },
+        );
+        m.insert(
             "keywords.html",
             Asset {
                 content_type: "text/html; charset=utf8",

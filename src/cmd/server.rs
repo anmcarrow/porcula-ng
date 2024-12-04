@@ -4,11 +4,15 @@ use atom_syndication::{
 use log::{debug, info};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rouille::{Request, Response};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
+use std::fs::OpenOptions;
 use std::io::prelude::*;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::str;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 
 use crate::cmd::*;
 use crate::sort::LocalString;
@@ -17,6 +21,14 @@ use crate::tr;
 const CACHE_IMMUTABLE: u64 = 31_536_000;
 const CACHE_STATIC_ASSET: u64 = 86_400;
 const OPDS_PAGE_ENTRIES: usize = 20;
+
+type IndexerProcess = Arc<Mutex<Option<Child>>>;
+
+#[derive(Serialize, Default)]
+struct ProcessState {
+    id: Option<u32>,
+    code: Option<i32>,
+}
 
 pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     let fts = match app.open_book_reader() {
@@ -53,6 +65,7 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         Ok(x) => x,
         Err(e) => return ProcessResult::ConfigError(e),
     };
+    let indexer_process: IndexerProcess = Arc::new(Mutex::new(None));
 
     #[allow(clippy::cognitive_complexity, clippy::manual_strip)]
     rouille::start_server(&args.listen, move |req| {
@@ -115,6 +128,10 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
                 let query = format!("facet:/genre/{cat}/{code}");
                 opds_search_books(req, &query, "title", page, &genre_map.translation, &fts)
             },
+            (GET) (/index/log) => { get_index_log(req,&app) },
+            (GET) (/index/state) => { get_indexer_state(req, indexer_process.clone()) },
+            (POST) (/index/start) => { index_start(req,&app, indexer_process.clone()) },
+            (POST) (/index/stop) => { index_stop(req, indexer_process.clone()) },
             _ =>  Response::empty_404() ,
         )
     });
@@ -722,4 +739,86 @@ fn opds_search_books(
         }
         Err(e) => Response::text(e.to_string()).with_status_code(500),
     }
+}
+
+fn get_index_log(req: &Request, app: &Application) -> Response {
+    let page = req
+        .get_param("page")
+        .and_then(|s| s.parse::<isize>().ok())
+        .unwrap_or(0);
+    let page_size = req
+        .get_param("page_size")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(50);
+    let mut log_path = app.index_path.clone();
+    log_path.push("index.log");
+    match crate::log_reader::read(&log_path, page, page_size) {
+        Ok(s) => Response::text(s),
+        Err(e) => Response::text(e.to_string()).with_status_code(500),
+    }
+}
+
+fn check_indexer_state(index_process: IndexerProcess) -> ProcessState {
+    let mut state = ProcessState::default();
+    let mut guard = index_process.lock().unwrap();
+    if let Some(ref mut child) = *guard {
+        state.id = Some(child.id());
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            state.id = None;
+            state.code = exit_status.code();
+        }
+    }
+    state
+}
+
+fn get_indexer_state(_req: &Request, indexer_process: IndexerProcess) -> Response {
+    let state = check_indexer_state(indexer_process);
+    Response::json::<ProcessState>(&state)
+}
+
+fn index_start(req: &Request, app: &Application, indexer_process: IndexerProcess) -> Response {
+    let state = check_indexer_state(indexer_process.clone());
+    if let Some(pid) = state.id {
+        let text = format!("Indexer still running, pid={pid}");
+        return Response::text(text).with_status_code(409);
+    }
+    let index_path = &app.index_path;
+    let mut log_path = index_path.clone();
+    log_path.push("index.log");
+    let executable = std::env::current_exe().unwrap();
+    let log_file1 = OpenOptions::new().append(true).open(&log_path).unwrap();
+    let log_file2 = OpenOptions::new().append(true).open(&log_path).unwrap();
+    let stdout = Stdio::from(log_file1);
+    let stderr = Stdio::from(log_file2);
+    let child = Command::new(executable)
+        .arg("-i")
+        .arg(index_path)
+        .arg("index")
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn();
+    match child {
+        Ok(c) => {
+            {
+                // mutex scope
+                let indexer_process = indexer_process.clone();
+                let mut guard = indexer_process.lock().unwrap();
+                *guard = Some(c);
+            }
+            get_indexer_state(req, indexer_process)
+        }
+        Err(e) => Response::text(e.to_string()).with_status_code(500),
+    }
+}
+
+fn index_stop(req: &Request, indexer_process: IndexerProcess) -> Response {
+    {
+        // mutex scope
+        let indexer_process = indexer_process.clone();
+        let mut guard = indexer_process.lock().unwrap();
+        if let Some(ref mut child) = *guard {
+            child.kill().unwrap();
+        }
+    }
+    get_indexer_state(req, indexer_process)
 }
