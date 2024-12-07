@@ -516,11 +516,14 @@
         }
 
         function extract_query_words(query) {
-            // exclude field:, -NOT, "quote"
-            var tokens = query.replace(/[\/\\!#$%&'()*+,.@;<=>?[\]^`{|}~]+/g, " ").trim().split(/\s+/);
+            // exclude invisible/control chars
+            var s = query.replace(/[\p{C}]/giu,"");
+            // exclude punctuaton and special chars, but keep field delimiter ':'
+            var tokens = s.replace(/[\/\\!#$%&'()*+,.@;<=>?[\]^`{|}~]+/g, " ").trim().split(/\s+/);
             var quoted = false;
             var m = "";
             var words = [];
+            // join quoted phrases
             for (var i = 0; i < tokens.length; i++) {
                 var t = tokens[i];
                 var q = t.indexOf('"');
@@ -532,20 +535,18 @@
                     }
                 }
                 else {
-                    if (t[0] != '-') {
-                        if (q >= 0) {
-                            if (t.lastIndexOf('"') > q) {
-                                words.push(t.replace(/"/g, '').trim());
-                            }
-                            else {
-                                quoted = true;
-                                m = t;
-                            }
+                    if (q >= 0) { 
+                        if (t.lastIndexOf('"') > q) {
+                            words.push(t.replace(/"/g, '').trim());
                         }
                         else {
-                            if (t.length > 2) {
-                                words.push(t.trim());
-                            }
+                            quoted = true;
+                            m = t;
+                        }
+                    }
+                    else {
+                        if (t.length > 2) {
+                            words.push(t.trim());
                         }
                     }
                 }
@@ -553,8 +554,9 @@
             var list = ""; //words.map.join
             for (var i = 0; i < words.length; i++) {
                 if (words[i].substring(0,6)=="facet:") continue;
+                if (words[i].substring(0,1)=="-") continue; // exclude negative -field:word
                 if (list.length > 0) list += ",";
-                list += words[i].replace(/^\w+:/, "");
+                list += words[i].replace(/^\w+:/, ""); // exclude field:
             }
             return list;
         }
