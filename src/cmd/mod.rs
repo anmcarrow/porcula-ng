@@ -21,7 +21,8 @@ use crate::genre_map::GenreMap;
 use crate::types::BookFormats;
 
 pub const INDEX_SETTINGS_FILE: &str = "porcula_index_settings.json";
-pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083";
+pub const CANCEL_LISTEN_ADDR: &str = "127.0.0.1:13086"; // internal UDP address, 'Porcula' => sum{ ascii_code*(2**index) } => 13086
+pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083"; // public TCP address
 pub const DEFAULT_QUERY_HITS: usize = 20;
 pub const DEFAULT_LANGUAGE: &str = "ru";
 pub const DEFAULT_BASE_URL: &str = "/porcula";
@@ -31,6 +32,7 @@ pub const GENRE_MAP_FILENAME: &str = "genre-map.txt";
 pub const COVER_IMAGE_WIDTH: u32 = 96;
 pub const COVER_IMAGE_HEIGHT: u32 = 144;
 pub const DEFAULT_COVER_IMAGE: &str = "defcover.png";
+
 
 #[derive(Serialize)]
 pub struct AppInfo {

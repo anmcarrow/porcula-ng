@@ -7,6 +7,7 @@ use std::fs::DirEntry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::net::UdpSocket;
 
 use crate::cmd::*;
 use crate::fts::{IndexListDetails, IndexedFiles};
@@ -198,7 +199,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         book_writer.delete_all_books().unwrap();
     }
 
-    //exit nicely if user press Ctrl+C
+    //exit nicely if user press Ctrl+C (*nix and Windows)
     let canceled = Arc::new(AtomicBool::new(false));
     let c = canceled.clone();
     ctrlc::set_handler(move || {
@@ -209,9 +210,30 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
 
     let (send_book, recv_book) = crossbeam_channel::bounded::<ParsedBook>(args.read_queue);
 
-    //single commit-thread
+    //main commit-thread + auxiliary cancel-thread
     crossbeam_utils::thread::scope(|scope| {
         let tt = Instant::now();
+
+        //exit nicely if got 'STOP' UDP message
+        let cancel_thread = scope.spawn(|_| {
+            let c = canceled.clone();
+            let socket = UdpSocket::bind(CANCEL_LISTEN_ADDR).expect("CancelThread: bind failed");
+            socket.set_read_timeout(Some(Duration::new(5, 0))).expect("CancelThread: set_read_timeout failed");
+            loop {
+                let mut buf = [0; 8];
+                // assume all errors will be read timeout
+                if let Ok((amt,_src)) = socket.recv_from(&mut buf) {
+                    if amt>=4 && buf[0]==b'S' && buf[1]==b'T' && buf[2]==b'O' && buf[3]==b'P' {
+                        info!("Cancel indexing...");
+                        c.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                }
+                if c.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        });
 
         let commit_canceled = canceled.clone();
         let opts_body = opts.body;
@@ -416,15 +438,17 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         let cstats = commit_thread.join().unwrap();
 
         let total = tt.elapsed().as_millis() + 1;
-        let canceled = canceled.load(Ordering::SeqCst);
-        if canceled {
+        let is_canceled = canceled.load(Ordering::SeqCst);
+        if is_canceled {
             info!(
                 "----{}----",
                 tr!["INDEXING CANCELED", "ИНДЕКСАЦИЯ ПРЕРВАНА"]
             );
         } else {
             info!("----{}----", tr!["INDEXING DONE", "ИНДЕКСАЦИЯ ЗАВЕРШЕНА"]);
+            canceled.store(true, Ordering::SeqCst);
         }
+        cancel_thread.join().unwrap();
 
         info!(
             "{}: {} {}, {} {}, {} {}",

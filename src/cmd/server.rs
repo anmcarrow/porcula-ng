@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::str;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::net::UdpSocket;
 
 use crate::cmd::*;
 use crate::sort::LocalString;
@@ -129,9 +130,9 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
                 opds_search_books(req, &query, "title", page, &genre_map.translation, &fts)
             },
             (GET) (/index/log) => { get_index_log(req,&app) },
-            (GET) (/index/state) => { get_indexer_state(req, indexer_process.clone()) },
-            (POST) (/index/start) => { index_start(req,&app, indexer_process.clone()) },
-            (POST) (/index/stop) => { index_stop(req, indexer_process.clone()) },
+            (GET) (/index/state) => { get_indexer_state(req, &indexer_process) },
+            (POST) (/index/start) => { index_start(req,&app, &indexer_process) },
+            (POST) (/index/stop) => { index_stop(req, &indexer_process) },
             _ =>  Response::empty_404() ,
         )
     });
@@ -758,7 +759,7 @@ fn get_index_log(req: &Request, app: &Application) -> Response {
     }
 }
 
-fn check_indexer_state(index_process: IndexerProcess) -> ProcessState {
+fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
     let mut state = ProcessState::default();
     let mut guard = index_process.lock().unwrap();
     if let Some(ref mut child) = *guard {
@@ -771,13 +772,13 @@ fn check_indexer_state(index_process: IndexerProcess) -> ProcessState {
     state
 }
 
-fn get_indexer_state(_req: &Request, indexer_process: IndexerProcess) -> Response {
+fn get_indexer_state(_req: &Request, indexer_process: &IndexerProcess) -> Response {
     let state = check_indexer_state(indexer_process);
     Response::json::<ProcessState>(&state)
 }
 
-fn index_start(req: &Request, app: &Application, indexer_process: IndexerProcess) -> Response {
-    let state = check_indexer_state(indexer_process.clone());
+fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProcess) -> Response {
+    let state = check_indexer_state(indexer_process);
     if let Some(pid) = state.id {
         let text = format!("Indexer still running, pid={pid}");
         return Response::text(text).with_status_code(409);
@@ -811,8 +812,17 @@ fn index_start(req: &Request, app: &Application, indexer_process: IndexerProcess
     }
 }
 
-fn index_stop(req: &Request, indexer_process: IndexerProcess) -> Response {
+fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
+    // try cancel indexing nicely
+    if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
+        debug!("sending STOP signal to indexing process");
+        if let Ok(_bytes) = socket.send_to(b"STOP", CANCEL_LISTEN_ADDR) {
+            debug!("waiting 10s");
+            std::thread::sleep(std::time::Duration::new(10,0));
+        }
+    }
     {
+        debug!("kill indexing process");
         // mutex scope
         let indexer_process = indexer_process.clone();
         let mut guard = indexer_process.lock().unwrap();
