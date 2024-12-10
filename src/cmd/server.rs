@@ -8,12 +8,12 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::prelude::*;
+use std::net::UdpSocket;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::str;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use std::net::UdpSocket;
 
 use crate::cmd::*;
 use crate::sort::LocalString;
@@ -787,8 +787,16 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
     let mut log_path = index_path.clone();
     log_path.push("index.log");
     let executable = std::env::current_exe().unwrap();
-    let log_file1 = OpenOptions::new().create(true).append(true).open(&log_path).unwrap();
-    let log_file2 = OpenOptions::new().create(true).append(true).open(&log_path).unwrap();
+    let log_file1 = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .unwrap();
+    let log_file2 = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .unwrap();
     let stdout = Stdio::from(log_file1);
     let stderr = Stdio::from(log_file2);
     let child = Command::new(executable)
@@ -818,7 +826,7 @@ fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
         debug!("sending STOP signal to indexing process");
         if let Ok(_bytes) = socket.send_to(b"STOP", CANCEL_LISTEN_ADDR) {
             debug!("waiting 10s");
-            std::thread::sleep(std::time::Duration::new(10,0));
+            std::thread::sleep(std::time::Duration::new(10, 0));
         }
     }
     {

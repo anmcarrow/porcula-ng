@@ -33,7 +33,6 @@ pub const COVER_IMAGE_WIDTH: u32 = 96;
 pub const COVER_IMAGE_HEIGHT: u32 = 144;
 pub const DEFAULT_COVER_IMAGE: &str = "defcover.png";
 
-
 #[derive(Serialize)]
 pub struct AppInfo {
     name: &'static str,

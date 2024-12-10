@@ -4,10 +4,10 @@ use rayon::prelude::*;
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::DirEntry;
+use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::net::UdpSocket;
 
 use crate::cmd::*;
 use crate::fts::{IndexListDetails, IndexedFiles};
@@ -218,12 +218,19 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         let cancel_thread = scope.spawn(|_| {
             let c = canceled.clone();
             let socket = UdpSocket::bind(CANCEL_LISTEN_ADDR).expect("CancelThread: bind failed");
-            socket.set_read_timeout(Some(Duration::new(5, 0))).expect("CancelThread: set_read_timeout failed");
+            socket
+                .set_read_timeout(Some(Duration::new(5, 0)))
+                .expect("CancelThread: set_read_timeout failed");
             loop {
                 let mut buf = [0; 8];
                 // assume all errors will be read timeout
-                if let Ok((amt,_src)) = socket.recv_from(&mut buf) {
-                    if amt>=4 && buf[0]==b'S' && buf[1]==b'T' && buf[2]==b'O' && buf[3]==b'P' {
+                if let Ok((amt, _src)) = socket.recv_from(&mut buf) {
+                    if amt >= 4
+                        && buf[0] == b'S'
+                        && buf[1] == b'T'
+                        && buf[2] == b'O'
+                        && buf[3] == b'P'
+                    {
                         info!("Cancel indexing...");
                         c.store(true, Ordering::SeqCst);
                         break;
