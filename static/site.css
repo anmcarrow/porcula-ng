@@ -548,6 +548,9 @@ table.list-result {
     border-bottom: double;
 }
 
+a#index { text-decoration:none; color: #71715f; }
+
+
 .gauge.bk0 {
     background-color: #ffffff;
 }

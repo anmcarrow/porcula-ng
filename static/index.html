@@ -3,11 +3,24 @@
 <head>
     <meta charset="utf-8" />
     <title>Индексация книг</title>
-    <link rel="stylesheet" href="site.css" />
     <style>
+        * { 
+            -moz-box-sizing: border-box;
+            -webkit-box-sizing: border-box;
+            box-sizing: border-box; 
+        }
+        body {
+            margin: auto;
+            padding: 5px 5px 20px 5px;
+            font: 12pt Arial;
+            color: #222;
+            background-color: #fefefe;
+        }
         #page { width:3em; }
         #page_size { width:3em; }
         #log_content { font:8pt monospace; border:1px inset; }
+        .process key { display:table-cell; width:6em; height:3ex; text-align:right; padding-right:1ex; }
+        .process val { display:table-cell; width:4em; height:3ex; border:2px solid #888; }
     </style>
 </head>
 <body>
@@ -25,8 +38,10 @@
             <input id="refresh" type="button" value="обновить"/></label>
         </div>
         <pre id="log_content"></pre>
-        PID: <span id="pid"></span>
-        ExitCode: <span id="exit_code"></span>
+        <div class="process">
+            <key>Process ID</key><val id="pid">1</val>
+            <key>Exit code</key><val id="exit_code"></val>
+        </div>
     </div>
 </body>
 </html>
@@ -107,6 +122,6 @@
             setTimeout(follow, FOLLOW_INTERVAL);
         }
     };
-    follow();
+    read_log();
 
 </script>
