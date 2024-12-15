@@ -155,7 +155,8 @@ plain_refs = undefined;
 $("a[href^='#']").each(function () {
     var a = $(this);
     var href = a.attr("href");
-    var note = $(href);
+    var note = "";
+    try { note = $(href) } catch {  } //ignore invalid anchor
     if (note.length) {
         var title = a.attr("title");
         if (!title) {
