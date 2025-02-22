@@ -24,7 +24,8 @@ use self::cmd::*;
 use crate::types::*;
 
 fn main() -> ProcessResult {
-    std::env::set_var("RUST_BACKTRACE", "1"); //force backtrace in every environment
+    // TODO: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("RUST_BACKTRACE", "1") }; //force backtrace in every environment
     let args = cmd::parse_args();
     env_logger::Builder::new()
         .filter_level(if args.debug {

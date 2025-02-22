@@ -67,7 +67,7 @@ lazy_static! {
 //all resources compiled in
 #[macro_export]
 macro_rules! tr {
-    ( $def:expr, $loc:expr ) => {
+    ( $def:expr_2021, $loc:expr_2021 ) => {
         if *$crate::cmd::MESSAGE_LANG == "ru" {
             $loc
         } else {
@@ -265,7 +265,7 @@ impl IndexSettings {
     pub fn load(args: &AppArgs) -> Result<Self, String> {
         let index_path = Path::new(&args.index_dir).to_path_buf();
         let filename = index_path.join(INDEX_SETTINGS_FILE);
-        let mut res: IndexSettings = if let Ok(f) = std::fs::File::open(&filename) {
+        let mut res: IndexSettings = match std::fs::File::open(&filename) { Ok(f) => {
             debug!(
                 "{} {}",
                 tr!["Reading settings", "Читаем настройки"],
@@ -285,7 +285,7 @@ impl IndexSettings {
                     ))
                 }
             }
-        } else {
+        } _ => {
             //file not exists yet - use defaults
             IndexSettings {
                 langs: vec![DEFAULT_LANGUAGE.to_string()],
@@ -298,7 +298,7 @@ impl IndexSettings {
                     cover: true,
                 },
             }
-        };
+        }};
         if let Some(Command::Index(args)) = &args.command {
             if !args.lang.is_empty() {
                 res.langs.clone_from(&args.lang);

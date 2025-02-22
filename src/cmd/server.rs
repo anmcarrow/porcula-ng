@@ -228,11 +228,11 @@ fn handler_facet(req: &Request, fts: &BookReader) -> Response {
 }
 
 fn handler_file_list(_req: &Request, fts: &BookReader) -> Response {
-    if let Ok(hash) = fts.get_indexed_books(crate::fts::IndexListDetails::Full) {
+    match fts.get_indexed_books(crate::fts::IndexListDetails::Full) { Ok(hash) => {
         Response::json(&hash)
-    } else {
+    } _ => {
         Response::empty_404()
-    }
+    }}
 }
 
 fn handler_render(
@@ -253,15 +253,15 @@ fn handler_render(
             let mut html = String::with_capacity(content.len() + title.len() + TEMPLATE_SIZE);
             let mut buf = String::new();
             //read template from static file or load internal asset
-            let tmpl: &str = if let Ok(mut f) = std::fs::File::open(template) {
+            let tmpl: &str = match std::fs::File::open(template) { Ok(mut f) => {
                 f.read_to_string(&mut buf).unwrap();
                 &buf
-            } else {
+            } _ => {
                 let raw = assets::get(TEMPLATE)
                     .expect("render template not found")
                     .content;
                 str::from_utf8(raw).unwrap()
-            };
+            }};
             let mut start = 0;
             let substr = "{title}";
             if let Some(found) = tmpl.find(substr) {

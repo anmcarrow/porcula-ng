@@ -1,10 +1,10 @@
 [package]
 name = "porcula"
 description = "FB2 library"
-version = "0.6.5"
+version = "0.6.6"
 authors = ["alexey.s.v.br@gmail.com"]
 homepage = "https://github.com/porcula/porcula-rs"
-edition = "2021"
+edition = "2024"
 publish = false
 
 [profile.dev.package.adler2]

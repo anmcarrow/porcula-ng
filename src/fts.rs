@@ -577,15 +577,15 @@ impl BookReader {
     ///check for index commit (change of meta.json)
     /// default ReloadPolicy::OnCommit issues too many open/close events (each 500ms)
     fn check_for_commit(&self) -> Result<()> {
-        if let Ok(mut cc) = self.commit_checker.lock() {
+        match self.commit_checker.lock() { Ok(mut cc) => {
             if cc.is_modified() {
                 self.reader.reload()
             } else {
                 Ok(())
             }
-        } else {
+        } _ => {
             Ok(())
-        }
+        }}
     }
 
     ///parser for search in default fields with|without stemming, with disjunction|disjunction by default
@@ -694,7 +694,7 @@ impl BookReader {
                     .filter_map(|x| x.ok())
                     .collect();
                 let mut rnd = rand::thread_rng();
-                some_docs.sort_by_cached_key(|_| rnd.gen::<i64>());
+                some_docs.sort_by_cached_key(|_| rnd.r#gen::<i64>());
                 for doc in some_docs.into_iter().take(limit) {
                     docs.push(doc);
                 }
@@ -913,13 +913,13 @@ impl BookReader {
             queries.push((Occur::Must, q));
         }
         for i in regexes {
-            if let Some(m) = field_re.captures(&i) {
+            match field_re.captures(&i) { Some(m) => {
                 let field_name = m.get(1).unwrap().as_str();
                 let regex = m.get(2).unwrap().as_str();
                 let field = self.schema.get_field(field_name)?;
                 let q = RegexQuery::from_pattern(regex, field)?;
                 queries.push((Occur::Must, Box::new(q)));
-            } else {
+            } _ => {
                 let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
                 //search only non-stemmed fields
                 for field in self.def_fields_no_stem.iter() {
@@ -928,10 +928,10 @@ impl BookReader {
                 }
                 let q = BooleanQuery::from(subqueries);
                 queries.push((Occur::Must, Box::new(q)));
-            }
+            }}
         }
         for i in fuzzy {
-            if let Some(m) = field_re.captures(&i) {
+            match field_re.captures(&i) { Some(m) => {
                 let field_name = m.get(1).unwrap().as_str();
                 let pat = m.get(2).unwrap().as_str();
                 let (word, distance) = parse_fuzzy_pattern(pat);
@@ -939,7 +939,7 @@ impl BookReader {
                 let term = Term::from_field_text(field, &word);
                 let q = FuzzyTermQuery::new(term, distance, true);
                 queries.push((Occur::Must, Box::new(q)));
-            } else {
+            } _ => {
                 let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
                 let (word, distance) = parse_fuzzy_pattern(&i);
                 //search only non-stemmed fields
@@ -950,7 +950,7 @@ impl BookReader {
                 }
                 let q = BooleanQuery::from(subqueries);
                 queries.push((Occur::Must, Box::new(q)));
-            }
+            }}
         }
         let query = BooleanQuery::from(queries);
         Ok(Box::new(query))
