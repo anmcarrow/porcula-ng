@@ -1,8 +1,8 @@
 use clap::{Args, Parser, Subcommand};
 use log::{debug, error};
 use serde::{Deserialize, Serialize};
-use std::io::prelude::*;
 use std::io::BufReader;
+use std::io::prelude::*;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
 
@@ -265,40 +265,43 @@ impl IndexSettings {
     pub fn load(args: &AppArgs) -> Result<Self, String> {
         let index_path = Path::new(&args.index_dir).to_path_buf();
         let filename = index_path.join(INDEX_SETTINGS_FILE);
-        let mut res: IndexSettings = match std::fs::File::open(&filename) { Ok(f) => {
-            debug!(
-                "{} {}",
-                tr!["Reading settings", "Читаем настройки"],
-                filename.display()
-            );
-            match serde_json::from_reader(f) {
-                Ok(s) => s,
-                Err(e) => {
-                    return Err(format!(
-                        "{}: {}: {}",
-                        tr![
-                            "Invalid settings file for index",
-                            "Неправильный файл с настройками индекса"
-                        ],
-                        filename.display(),
-                        e
-                    ))
+        let mut res: IndexSettings = match std::fs::File::open(&filename) {
+            Ok(f) => {
+                debug!(
+                    "{} {}",
+                    tr!["Reading settings", "Читаем настройки"],
+                    filename.display()
+                );
+                match serde_json::from_reader(f) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        return Err(format!(
+                            "{}: {}: {}",
+                            tr![
+                                "Invalid settings file for index",
+                                "Неправильный файл с настройками индекса"
+                            ],
+                            filename.display(),
+                            e
+                        ));
+                    }
                 }
             }
-        } _ => {
-            //file not exists yet - use defaults
-            IndexSettings {
-                langs: vec![DEFAULT_LANGUAGE.to_string()],
-                stemmer: "off".to_string(),
-                books_dir: args.books_dir.clone(),
-                options: ParseOpts {
-                    body: true,
-                    xbody: true,
-                    annotation: true,
-                    cover: true,
-                },
+            _ => {
+                //file not exists yet - use defaults
+                IndexSettings {
+                    langs: vec![DEFAULT_LANGUAGE.to_string()],
+                    stemmer: "off".to_string(),
+                    books_dir: args.books_dir.clone(),
+                    options: ParseOpts {
+                        body: true,
+                        xbody: true,
+                        annotation: true,
+                        cover: true,
+                    },
+                }
             }
-        }};
+        };
         if let Some(Command::Index(args)) = &args.command {
             if !args.lang.is_empty() {
                 res.langs.clone_from(&args.lang);

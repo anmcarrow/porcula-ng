@@ -3,7 +3,7 @@ extern crate rouille;
 #[macro_use]
 extern crate lazy_static;
 
-use log::{debug, info, LevelFilter};
+use log::{LevelFilter, debug, info};
 use std::collections::HashMap;
 use std::path::Path;
 

@@ -84,18 +84,25 @@ impl Display for Book {
             .zip(self.seqnum.iter())
             .map(|(name, num)| format!("{name}-{num}"))
             .collect();
-        write!(f, "enc={} lang={} len={} title={} date={} genre={} author={} src.author={} trans={} seq={} keyword={} ann.len={} img.len={} warn={}", 
-           &self.encoding, &self.lang.join(" / "), self.length, &self.title.join(" / "), 
-           self.date.join(" / "),
-           self.genre.join(", "),
-           person_to_string(&self.author),
-           person_to_string(&self.src_author),
-           person_to_string(&self.translator),
-           seq.join(", "),
-           self.keyword.join(", "),
-           self.annotation.as_ref().map_or(String::new(), |x| x.len().to_string()),
-           self.cover_image.as_ref().map(|x| x.len()).unwrap_or(0),
-           self.warning.join(", "),
+        write!(
+            f,
+            "enc={} lang={} len={} title={} date={} genre={} author={} src.author={} trans={} seq={} keyword={} ann.len={} img.len={} warn={}",
+            &self.encoding,
+            &self.lang.join(" / "),
+            self.length,
+            &self.title.join(" / "),
+            self.date.join(" / "),
+            self.genre.join(", "),
+            person_to_string(&self.author),
+            person_to_string(&self.src_author),
+            person_to_string(&self.translator),
+            seq.join(", "),
+            self.keyword.join(", "),
+            self.annotation
+                .as_ref()
+                .map_or(String::new(), |x| x.len().to_string()),
+            self.cover_image.as_ref().map(|x| x.len()).unwrap_or(0),
+            self.warning.join(", "),
         )
     }
 }

@@ -1,5 +1,5 @@
-use image::codecs::jpeg::JpegEncoder;
 use image::GenericImageView;
+use image::codecs::jpeg::JpegEncoder;
 
 pub fn resize(src: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     //catch assert in core when decoding broken image

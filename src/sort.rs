@@ -154,11 +154,7 @@ pub fn hash_asc(s: &str) -> u64 {
             None => {
                 //squeeze other in (last_index..255] range
                 let x: u8 = (((i as u64) & 0xfe) >> 1) as u8 | 0x80; //bits 7..1 of first byte
-                if x < next_index {
-                    next_index
-                } else {
-                    x
-                }
+                if x < next_index { next_index } else { x }
             }
         };
         if octet == WHITESPACE && prev == WHITESPACE {

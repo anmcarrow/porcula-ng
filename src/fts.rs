@@ -1,4 +1,4 @@
-use base64::{engine::general_purpose::STANDARD_NO_PAD as base64engine, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD as base64engine};
 #[allow(unused_imports)]
 use log::{debug, error};
 use rand::Rng;
@@ -12,8 +12,8 @@ use tantivy::query::{
     AllQuery, BooleanQuery, FuzzyTermQuery, Occur, Query, QueryParser, RegexQuery, TermQuery,
 };
 use tantivy::schema::{
-    Document, Facet, Field, IndexRecordOption, OwnedValue, Schema, SchemaBuilder, TantivyDocument,
-    Term, TextFieldIndexing, TextOptions, FAST, INDEXED, STORED, STRING,
+    Document, FAST, Facet, Field, INDEXED, IndexRecordOption, OwnedValue, STORED, STRING, Schema,
+    SchemaBuilder, TantivyDocument, Term, TextFieldIndexing, TextOptions,
 };
 use tantivy::tokenizer;
 use tantivy::{DocAddress, Order};
@@ -231,7 +231,7 @@ fn get_stemmed_tokenizer(stemmer: &str) -> tokenizer::TextAnalyzer {
         _ => {
             return tokenizer::TokenizerManager::default()
                 .get("default")
-                .unwrap()
+                .unwrap();
         }
     };
     tokenizer::TextAnalyzer::builder(tokenizer::SimpleTokenizer::default())
@@ -577,15 +577,16 @@ impl BookReader {
     ///check for index commit (change of meta.json)
     /// default ReloadPolicy::OnCommit issues too many open/close events (each 500ms)
     fn check_for_commit(&self) -> Result<()> {
-        match self.commit_checker.lock() { Ok(mut cc) => {
-            if cc.is_modified() {
-                self.reader.reload()
-            } else {
-                Ok(())
+        match self.commit_checker.lock() {
+            Ok(mut cc) => {
+                if cc.is_modified() {
+                    self.reader.reload()
+                } else {
+                    Ok(())
+                }
             }
-        } _ => {
-            Ok(())
-        }}
+            _ => Ok(()),
+        }
     }
 
     ///parser for search in default fields with|without stemming, with disjunction|disjunction by default
@@ -913,44 +914,50 @@ impl BookReader {
             queries.push((Occur::Must, q));
         }
         for i in regexes {
-            match field_re.captures(&i) { Some(m) => {
-                let field_name = m.get(1).unwrap().as_str();
-                let regex = m.get(2).unwrap().as_str();
-                let field = self.schema.get_field(field_name)?;
-                let q = RegexQuery::from_pattern(regex, field)?;
-                queries.push((Occur::Must, Box::new(q)));
-            } _ => {
-                let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
-                //search only non-stemmed fields
-                for field in self.def_fields_no_stem.iter() {
-                    let q = RegexQuery::from_pattern(&i, *field)?; //don't want directly use tantivy_fst::Regex
-                    subqueries.push((Occur::Should, Box::new(q)));
+            match field_re.captures(&i) {
+                Some(m) => {
+                    let field_name = m.get(1).unwrap().as_str();
+                    let regex = m.get(2).unwrap().as_str();
+                    let field = self.schema.get_field(field_name)?;
+                    let q = RegexQuery::from_pattern(regex, field)?;
+                    queries.push((Occur::Must, Box::new(q)));
                 }
-                let q = BooleanQuery::from(subqueries);
-                queries.push((Occur::Must, Box::new(q)));
-            }}
+                _ => {
+                    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
+                    //search only non-stemmed fields
+                    for field in self.def_fields_no_stem.iter() {
+                        let q = RegexQuery::from_pattern(&i, *field)?; //don't want directly use tantivy_fst::Regex
+                        subqueries.push((Occur::Should, Box::new(q)));
+                    }
+                    let q = BooleanQuery::from(subqueries);
+                    queries.push((Occur::Must, Box::new(q)));
+                }
+            }
         }
         for i in fuzzy {
-            match field_re.captures(&i) { Some(m) => {
-                let field_name = m.get(1).unwrap().as_str();
-                let pat = m.get(2).unwrap().as_str();
-                let (word, distance) = parse_fuzzy_pattern(pat);
-                let field = self.schema.get_field(field_name)?;
-                let term = Term::from_field_text(field, &word);
-                let q = FuzzyTermQuery::new(term, distance, true);
-                queries.push((Occur::Must, Box::new(q)));
-            } _ => {
-                let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
-                let (word, distance) = parse_fuzzy_pattern(&i);
-                //search only non-stemmed fields
-                for field in self.def_fields_no_stem.iter() {
-                    let term = Term::from_field_text(*field, &word);
+            match field_re.captures(&i) {
+                Some(m) => {
+                    let field_name = m.get(1).unwrap().as_str();
+                    let pat = m.get(2).unwrap().as_str();
+                    let (word, distance) = parse_fuzzy_pattern(pat);
+                    let field = self.schema.get_field(field_name)?;
+                    let term = Term::from_field_text(field, &word);
                     let q = FuzzyTermQuery::new(term, distance, true);
-                    subqueries.push((Occur::Should, Box::new(q)));
+                    queries.push((Occur::Must, Box::new(q)));
                 }
-                let q = BooleanQuery::from(subqueries);
-                queries.push((Occur::Must, Box::new(q)));
-            }}
+                _ => {
+                    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
+                    let (word, distance) = parse_fuzzy_pattern(&i);
+                    //search only non-stemmed fields
+                    for field in self.def_fields_no_stem.iter() {
+                        let term = Term::from_field_text(*field, &word);
+                        let q = FuzzyTermQuery::new(term, distance, true);
+                        subqueries.push((Occur::Should, Box::new(q)));
+                    }
+                    let q = BooleanQuery::from(subqueries);
+                    queries.push((Occur::Must, Box::new(q)));
+                }
+            }
         }
         let query = BooleanQuery::from(queries);
         Ok(Box::new(query))

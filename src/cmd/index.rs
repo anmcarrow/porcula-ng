@@ -5,8 +5,8 @@ use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::DirEntry;
 use std::net::UdpSocket;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::cmd::*;
@@ -135,12 +135,15 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
 
     info!(
         "----{}----\ndir={} delta={} lang={:?} stemmer={} body={} xbody={} annotation={} cover={} files={:?}",
-        tr!["START INDEXING","НАЧИНАЕМ ИНДЕКСАЦИЮ"],
+        tr!["START INDEXING", "НАЧИНАЕМ ИНДЕКСАЦИЮ"],
         &app.books_path.display(),
         delta,
         &lang_set,
         &app.index_settings.stemmer,
-        opts.body, opts.xbody, opts.annotation, opts.cover,
+        opts.body,
+        opts.xbody,
+        opts.annotation,
+        opts.cover,
         app.book_formats.keys()
     );
     debug!(

@@ -1,11 +1,11 @@
 use crate::types::*;
-use base64::{engine::general_purpose::STANDARD_NO_PAD as base64engine, Engine};
-use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD as base64engine};
+use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::attributes::{Attribute, Attributes};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::QName;
-use quick_xml::Reader;
 use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
 use std::str;
