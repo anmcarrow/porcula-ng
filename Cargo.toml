@@ -4,7 +4,7 @@ description = "FB2 library"
 version = "0.6.5"
 authors = ["alexey.s.v.br@gmail.com"]
 homepage = "https://github.com/porcula/porcula-rs"
-edition = "2018"
+edition = "2021"
 publish = false
 
 [profile.dev.package.adler2]
