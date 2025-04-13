@@ -112,17 +112,22 @@ $('sup').each(function(){ //<sup>[N]</sup>
 });
 if (plain_refs.length==0 && $('a').length==0) { //no markup [N]
     var sup_num = 0;
-    $('#content').find("*").addBack().contents().filter(function(){
-        return this.nodeType==3 && this.textContent.match(/\[([0-9]+)\]/);
-    })
-    .each(function(){
-        var html = esc(this.textContent).replace(/\[([0-9]+)\]/g, function(m,n){
+    var e = [];
+    var content = document.getElementById('content');
+    const w = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    while(w.nextNode()) {
+        if (w.currentNode.nodeValue.match(/\[([0-9]+)\]/)) {
+            e.push(w.currentNode);
+        }
+    }
+    for (var i=0; i<e.length; i++) {
+        var html = esc(e[i].nodeValue).replace(/\[([0-9]+)\]/g, function(m,n){
             var id = "_sup"+(++sup_num);
             plain_refs.push([n,'#'+id]);
             return '<sup id="'+id+'">'+m+'</sup>';
         });
-        $(this).replaceWith(html);
-    });
+        $(e[i]).replaceWith(html);
+    }
 }
 if (plain_refs.length) {
     var targets = {}; //numeric paragraphs, last one is probably notes
