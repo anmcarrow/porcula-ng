@@ -4,13 +4,14 @@ const params = new URLSearchParams(window.location.search);
 
 //word search
 if (params.has('find')) {
-    words = params.get('find').split(',').map(w=>{ 
-        return {
+    const find_words = params.get('find');
+    words = find_words.split(',')
+        .filter(w=>w.length>0)
+        .map(w=>{return{
             word: w,
             count: 0,
             pos: 0,
-        }
-    });
+        }});
     if (words.length > 0) {
         //mark words in text, excluding HTML attributes
         //space in phrase can be non-letter character or entity
