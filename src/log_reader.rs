@@ -24,11 +24,7 @@ pub fn read_backward<P: AsRef<Path>>(path: P, page: usize, page_size: usize) -> 
     let mut line_total = page_size * page + 1; // assume file ends with NEW-LINE
     let mut buf = [0; CHUNK_SIZE as usize];
     'OUTER: while pos > 0 {
-        pos = if pos > CHUNK_SIZE {
-            pos - CHUNK_SIZE
-        } else {
-            0
-        };
+        pos = pos.saturating_sub(CHUNK_SIZE);
         f.seek(SeekFrom::Start(pos))?;
         let bytes = f.read(buf.as_mut())?;
         for i in (0..bytes).rev().filter(|i| buf[*i] == 0x0A) {
