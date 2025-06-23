@@ -12,8 +12,8 @@ use tantivy::query::{
     AllQuery, BooleanQuery, FuzzyTermQuery, Occur, Query, QueryParser, RegexQuery, TermQuery,
 };
 use tantivy::schema::{
-    Document, FAST, Facet, Field, INDEXED, IndexRecordOption, OwnedValue, STORED, STRING, Schema,
-    SchemaBuilder, TantivyDocument, Term, TextFieldIndexing, TextOptions,
+    Document, FAST, Facet, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema,
+    SchemaBuilder, TantivyDocument, Term, TextFieldIndexing, TextOptions, Value,
 };
 use tantivy::tokenizer;
 use tantivy::{DocAddress, Order};
@@ -466,55 +466,32 @@ impl BookWriter {
 }
 
 fn first_string(doc: &TantivyDocument, field: Field) -> Option<String> {
-    match doc.get_first(field) {
-        Some(OwnedValue::Str(s)) => Some(s.to_string()),
-        _ => None,
-    }
+    doc.get_first(field)
+        .and_then(|v| v.as_str().map(|s| s.to_owned()))
 }
 
 fn first_str(doc: &TantivyDocument, field: Field) -> Option<&str> {
-    match doc.get_first(field) {
-        Some(OwnedValue::Str(s)) => Some(s),
-        _ => None,
-    }
+    doc.get_first(field).and_then(|v| v.as_str())
 }
 
 fn joined_values(doc: &TantivyDocument, field: Field) -> String {
-    let v: Vec<&str> = doc
-        .get_all(field)
-        .filter_map(|x| {
-            if let OwnedValue::Str(v) = x {
-                Some(v.as_ref())
-            } else {
-                None
-            }
-        })
-        .collect();
+    let v: Vec<&str> = doc.get_all(field).filter_map(|v| v.as_str()).collect();
     v.join(", ")
 }
 
 fn vec_string(doc: &TantivyDocument, field: Field) -> Vec<String> {
     doc.get_all(field)
-        .filter_map(|x| {
-            if let OwnedValue::Str(v) = x {
-                Some(v.clone())
-            } else {
-                None
-            }
-        })
+        .filter_map(|v| v.as_str())
+        .map(|s| s.to_owned())
         .collect()
 }
 
 fn first_i64_value(doc: &TantivyDocument, field: Field) -> i64 {
-    doc.get_first(field)
-        .map(|x| if let OwnedValue::I64(i) = x { *i } else { 0 })
-        .unwrap_or(0)
+    doc.get_first(field).and_then(|v| v.as_i64()).unwrap_or(0)
 }
 
 fn first_u64_value(doc: &TantivyDocument, field: Field) -> u64 {
-    doc.get_first(field)
-        .map(|x| if let OwnedValue::U64(i) = x { *i } else { 0 })
-        .unwrap_or(0)
+    doc.get_first(field).and_then(|v| v.as_u64()).unwrap_or(0)
 }
 
 fn parse_fuzzy_pattern(pat: &str) -> (String, u8) {
@@ -694,8 +671,8 @@ impl BookReader {
                     .map(|(_score, doc_address)| searcher.doc(*doc_address))
                     .filter_map(|x| x.ok())
                     .collect();
-                let mut rnd = rand::thread_rng();
-                some_docs.sort_by_cached_key(|_| rnd.r#gen::<i64>());
+                let mut rnd = rand::rng();
+                some_docs.sort_by_cached_key(|_| rnd.random::<i64>());
                 for doc in some_docs.into_iter().take(limit) {
                     docs.push(doc);
                 }
@@ -785,25 +762,27 @@ impl BookReader {
             let mut zipfile = "".to_string();
             let mut filename = "".to_string();
             let mut genre = Vec::new();
-            for i in doc.get_all(self.fields.facet) {
-                if let OwnedValue::Facet(f) = i {
-                    let mut path = f.to_path().into_iter();
-                    let p0 = path.next();
-                    let p1 = path.next();
-                    let p2 = path.next();
-                    match p0 {
-                        Some("file") => {
-                            zipfile = p1.map(|x| x.to_owned()).unwrap_or_default();
-                            filename = p2.map(|x| x.to_owned()).unwrap_or_default();
-                        }
-                        Some("genre") => {
-                            //skip level 1: "/genre/sf/sf_horror" -> "sf_horror"
-                            if let Some(x) = p2 {
-                                genre.push(x.to_owned())
-                            }
-                        }
-                        _ => (),
+            for f in doc
+                .get_all(self.fields.facet)
+                .filter_map(|v| v.as_facet())
+                .filter_map(|f| Facet::from_encoded(f.as_bytes().to_vec()).ok())
+            {
+                let mut path = f.to_path().into_iter();
+                let p0 = path.next();
+                let p1 = path.next();
+                let p2 = path.next();
+                match p0 {
+                    Some("file") => {
+                        zipfile = p1.map(|x| x.to_owned()).unwrap_or_default();
+                        filename = p2.map(|x| x.to_owned()).unwrap_or_default();
                     }
+                    Some("genre") => {
+                        //skip level 1: "/genre/sf/sf_horror" -> "sf_horror"
+                        if let Some(x) = p2 {
+                            genre.push(x.to_owned())
+                        }
+                    }
+                    _ => (),
                 }
             }
 
