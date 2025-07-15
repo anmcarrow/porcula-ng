@@ -10,7 +10,8 @@
     <div class="container body-content">
         <div id="filter">
             Поиск:
-            <button id="show_help" class="mh">?</button>
+            <button id="show_help" class="mh" title="синтаксис запросов">?</button>
+            <button id="quote" class="mh" title="вставить/убрать кавычки">""</button>
             <input id="query" name="query" type="text" maxlength="1000" value="" />
             <button id="search">Искать</button>
             <a class="list" href="genres.html">Жанры</a>
@@ -272,6 +273,30 @@
             }
             q.val(L + f + R).focus();
             q[0].selectionStart = q[0].selectionEnd = L.length+f.length;
+        });
+ 
+        $("#quote").click(function(){
+            var q = $("#query");
+            var v = q.val();
+            var s = q[0].selectionStart;
+            var e = q[0].selectionEnd;
+            v = v.replace(/[«»“”‘’]/g,'"');
+            if (s==e) {
+                if (v.indexOf('"')>=0) v = v.replaceAll('"','')
+                else v = '"'+v+'"';
+            } else {
+                while (v.charAt(s)==" ") s += 1;
+                while (v.charAt(e-1)==" ") e -= 1;
+                for(var i=0; i<e; i++) {
+                    if (v.charAt(i)=='"') { 
+                        s -= (i<=s) ? 1 : 0;
+                        e -= 1; 
+                    } 
+                }
+                v = v.replaceAll('"','');
+                v = v.substring(0,s)+'"'+v.substring(s,e)+'"'+v.substring(e);
+            }
+            q.val(v);
         });
 
         function search(append) {
