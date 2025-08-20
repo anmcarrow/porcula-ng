@@ -95,12 +95,7 @@ function show_words() {
 
 $(".find_words .hide").click(hide_words);
 
-var para_num = 0;
-var paragraphs = []; //[element]
-$('p').each(function(){
-    paragraphs.push(this);
-    this.id ||= '_p'+(para_num++);
-});
+var paragraphs = $('p'); //[element]
 
 //plain numeric reference: [N] -> <p>N</p>
 //could be independent numeration for each chapter

@@ -524,6 +524,7 @@ impl BookFormat for Fb2BookFormat {
         let mut img = HashMap::<Vec<u8>, (Vec<u8>, Vec<u8>)>::new(); //image-id -> (content-type,base64-data)
         let mut description_start: usize = 0;
         let mut description_end: usize = 0;
+        let mut para_num: usize = 0;
 
         //phase 1: collect XML events from [ title-info (annotation+cover), bodies, binaries ]
         //map XML tag to HTML tag
@@ -597,8 +598,21 @@ impl BookFormat for Fb2BookFormat {
                             _ => mode,
                         },
                         XMode::Annotation(_) | XMode::Body(_) => match this_tag.as_ref() {
-                            b"p" | b"strong" | b"sup" | b"sub" | b"table" | b"tr" | b"th"
-                            | b"td" => {
+                            b"p" => { 
+                                //ensure that all paragraphs has 'id' attibute
+                                if get_attr_raw(b"id", &mut e.attributes()).is_some() {
+                                    res.push(Event::Start(e.to_owned()));
+                                } else { 
+                                    para_num += 1;
+                                    let id = format!("_p{para_num}"); //hope this id not used
+                                    let id = Attribute::from(("id", id.as_str()));
+                                    let mut e = e.clone();
+                                    e.push_attribute(id);
+                                    res.push(Event::Start(e.to_owned()));
+                                }
+                                mode
+                            }
+                            b"strong" | b"sup" | b"sub" | b"table" | b"tr" | b"th" | b"td" => {
                                 res.push(Event::Start(e.to_owned())); //keep as is
                                 mode
                             }
