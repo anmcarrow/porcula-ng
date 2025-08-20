@@ -227,17 +227,16 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             loop {
                 let mut buf = [0; 8];
                 // assume all errors will be read timeout
-                if let Ok((amt, _src)) = socket.recv_from(&mut buf) {
-                    if amt >= 4
-                        && buf[0] == b'S'
-                        && buf[1] == b'T'
-                        && buf[2] == b'O'
-                        && buf[3] == b'P'
-                    {
-                        info!("Cancel indexing...");
-                        c.store(true, Ordering::SeqCst);
-                        break;
-                    }
+                if let Ok((amt, _src)) = socket.recv_from(&mut buf)
+                    && amt >= 4
+                    && buf[0] == b'S'
+                    && buf[1] == b'T'
+                    && buf[2] == b'O'
+                    && buf[3] == b'P'
+                {
+                    info!("Cancel indexing...");
+                    c.store(true, Ordering::SeqCst);
+                    break;
                 }
                 if c.load(Ordering::SeqCst) {
                     break;
@@ -325,19 +324,19 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             let zip_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
             let zip_progress_pct = zip_progress_size * 100 / zip_total_size;
             let zipfile = os_filename.to_str().expect("invalid filename");
-            if let Some(indexed) = &indexed_books {
-                if let Some(IndexedFiles::Whole) = indexed.get(zipfile) {
-                    info!(
-                        "[{}/{}] {} {}",
-                        zip_index + 1,
-                        zip_total_count,
-                        tr!["skip archive", "пропускаем архив"],
-                        &zipfile
-                    );
-                    zip_skipped += 1;
-                    zip_progress_size += zip_size;
-                    continue;
-                }
+            if let Some(indexed) = &indexed_books
+                && let Some(IndexedFiles::Whole) = indexed.get(zipfile)
+            {
+                info!(
+                    "[{}/{}] {} {}",
+                    zip_index + 1,
+                    zip_total_count,
+                    tr!["skip archive", "пропускаем архив"],
+                    &zipfile
+                );
+                zip_skipped += 1;
+                zip_progress_size += zip_size;
+                continue;
             }
             zip_processed += 1;
             zip_progress_size += zip_size;
@@ -387,14 +386,13 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                         };
                         debug!("[{}%] {}/{}", zip_progress_pct, &zipfile, &filename);
                         let mut process_book = true;
-                        if let Some(indexed) = &indexed_books {
-                            if let Some(IndexedFiles::List(files)) = indexed.get(zipfile) {
-                                if files.contains(&filename) {
-                                    info!("  {} {}", &filename, tr!["indexed", "индексирован"]);
-                                    stats.book_skipped += 1;
-                                    process_book = false;
-                                }
-                            }
+                        if let Some(indexed) = &indexed_books
+                            && let Some(IndexedFiles::List(files)) = indexed.get(zipfile)
+                            && files.contains(&filename)
+                        {
+                            info!("  {} {}", &filename, tr!["indexed", "индексирован"]);
+                            stats.book_skipped += 1;
+                            process_book = false;
                         }
                         if process_book {
                             let zt = Instant::now();

@@ -415,12 +415,12 @@ impl BookWriter {
         for v in &book.seqnum {
             doc.add_i64(self.fields.seqnum, *v);
         }
-        if let Some(v) = &book.annotation {
-            if !v.is_empty() {
-                doc.add_text(self.fields.annotation, v);
-                if self.use_stemmer {
-                    doc.add_text(self.fields.xannotation, v);
-                }
+        if let Some(v) = &book.annotation
+            && !v.is_empty()
+        {
+            doc.add_text(self.fields.annotation, v);
+            if self.use_stemmer {
+                doc.add_text(self.fields.xannotation, v);
             }
         }
         if let Some(text) = &book.body {

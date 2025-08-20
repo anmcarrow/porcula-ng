@@ -149,10 +149,10 @@ impl BookFormat for Fb2BookFormat {
                                                 }
                                                 if cover_prob < 3 {
                                                     //search word 'cover' in id
-                                                    if let Ok(s) = str::from_utf8(&id) {
-                                                        if s.to_lowercase().contains("cover") {
-                                                            cover_prob = 2;
-                                                        }
+                                                    if let Ok(s) = str::from_utf8(&id)
+                                                        && s.to_lowercase().contains("cover")
+                                                    {
+                                                        cover_prob = 2;
                                                     }
                                                 }
                                                 if cover_prob < 1
@@ -451,17 +451,15 @@ impl BookFormat for Fb2BookFormat {
         }
 
         let mut cover_image = None;
-        if with_cover {
-            if let Some(bt) = cover_b64 {
-                match try_decode_base64(bt.into_inner().borrow()) {
-                    Ok((raw, warn)) => {
-                        cover_image = Some(raw);
-                        if !warning.is_empty() {
-                            warning.push(warn)
-                        }
+        if with_cover && let Some(bt) = cover_b64 {
+            match try_decode_base64(bt.into_inner().borrow()) {
+                Ok((raw, warn)) => {
+                    cover_image = Some(raw);
+                    if !warning.is_empty() {
+                        warning.push(warn)
                     }
-                    Err(e) => warning.push(e),
                 }
+                Err(e) => warning.push(e),
             }
         }
 
@@ -842,11 +840,11 @@ fn detect_xml_encoding(head: &[u8]) -> &'static Encoding {
             (0x00, 0x3C, _) => enc = UTF_16BE, //<
             _ => {
                 let upto = if head.len() < 128 { head.len() } else { 128 };
-                if let Some(s) = find_raw(b"encoding=\"", &head[0..upto]) {
-                    if let Some(e) = find_raw(b"\"", &head[s + 10..upto]) {
-                        let name = &head[s + 10..s + 10 + e];
-                        enc = Encoding::for_label(name).unwrap_or(UTF_8);
-                    }
+                if let Some(s) = find_raw(b"encoding=\"", &head[0..upto])
+                    && let Some(e) = find_raw(b"\"", &head[s + 10..upto])
+                {
+                    let name = &head[s + 10..s + 10 + e];
+                    enc = Encoding::for_label(name).unwrap_or(UTF_8);
                 }
             }
         }

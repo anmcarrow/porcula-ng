@@ -87,12 +87,12 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         // match included asset
         let url = &req.url();
         let mut maybe_file = url.split('/').skip(1); //skip root /
-        if let Some(filename) = maybe_file.next() {
-            if let Some(asset) = assets::get(filename) {
-                let res = Response::from_data(asset.content_type, asset.content)
-                    .with_public_cache(CACHE_STATIC_ASSET);
-                return res;
-            }
+        if let Some(filename) = maybe_file.next()
+            && let Some(asset) = assets::get(filename)
+        {
+            let res = Response::from_data(asset.content_type, asset.content)
+                .with_public_cache(CACHE_STATIC_ASSET);
+            return res;
         }
 
         router!(req,

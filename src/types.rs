@@ -117,39 +117,39 @@ impl std::fmt::Display for Person {
     // -> Last First Middle [nick]
     fn fmt(&self, f: &mut Formatter) -> Result {
         let mut r = "".to_string();
-        if let Some(ref x) = self.last_name {
-            if !x.is_empty() {
-                if !r.is_empty() {
-                    r.push(' ');
-                }
-                r.push_str(x);
+        if let Some(ref x) = self.last_name
+            && !x.is_empty()
+        {
+            if !r.is_empty() {
+                r.push(' ');
             }
+            r.push_str(x);
         }
-        if let Some(ref x) = self.first_name {
-            if !x.is_empty() {
-                if !r.is_empty() {
-                    r.push(' ');
-                }
-                r.push_str(x);
+        if let Some(ref x) = self.first_name
+            && !x.is_empty()
+        {
+            if !r.is_empty() {
+                r.push(' ');
             }
+            r.push_str(x);
         }
-        if let Some(ref x) = self.middle_name {
-            if !x.is_empty() {
-                if !r.is_empty() {
-                    r.push(' ');
-                }
-                r.push_str(x);
+        if let Some(ref x) = self.middle_name
+            && !x.is_empty()
+        {
+            if !r.is_empty() {
+                r.push(' ');
             }
+            r.push_str(x);
         }
-        if let Some(ref x) = self.nick_name {
-            if !x.is_empty() {
-                if !r.is_empty() {
-                    r.push(' ');
-                }
-                r.push('[');
-                r.push_str(x);
-                r.push(']');
+        if let Some(ref x) = self.nick_name
+            && !x.is_empty()
+        {
+            if !r.is_empty() {
+                r.push(' ');
             }
+            r.push('[');
+            r.push_str(x);
+            r.push(']');
         }
         write!(f, "{r}")
     }

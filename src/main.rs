@@ -41,21 +41,21 @@ fn main() -> ProcessResult {
 
     let index_path = Path::new(&args.index_dir).to_path_buf();
     //auto-create index directory when indexing
-    if !index_path.exists() {
-        if let Some(cmd::Command::Index(_)) = args.command {
-            match std::fs::create_dir(&index_path) {
-                Ok(()) => info!(
+    if !index_path.exists()
+        && let Some(cmd::Command::Index(_)) = args.command
+    {
+        match std::fs::create_dir(&index_path) {
+            Ok(()) => info!(
+                "{}: {}",
+                tr!["Directory created", "Создан каталог"],
+                index_path.canonicalize().unwrap().display()
+            ),
+            Err(e) => {
+                return ProcessResult::IndexError(format!(
                     "{}: {}",
-                    tr!["Directory created", "Создан каталог"],
-                    index_path.canonicalize().unwrap().display()
-                ),
-                Err(e) => {
-                    return ProcessResult::IndexError(format!(
-                        "{}: {}",
-                        tr!["Error creating directory", "Ошибка создания каталога"],
-                        e
-                    ));
-                }
+                    tr!["Error creating directory", "Ошибка создания каталога"],
+                    e
+                ));
             }
         }
     }

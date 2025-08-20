@@ -12,12 +12,11 @@ pub struct MtimeChecker {
 
 fn get_mtime(path: &Path) -> u64 {
     let mut res = 0;
-    if let Ok(m) = fs::metadata(path) {
-        if let Ok(t) = m.modified() {
-            if let Ok(d) = t.duration_since(UNIX_EPOCH) {
-                res = d.as_secs();
-            }
-        }
+    if let Ok(m) = fs::metadata(path)
+        && let Ok(t) = m.modified()
+        && let Ok(d) = t.duration_since(UNIX_EPOCH)
+    {
+        res = d.as_secs();
     }
     res
 }
