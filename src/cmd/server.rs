@@ -16,6 +16,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use crate::cmd::*;
+use crate::fts::{OrderBy, QueryParams};
 use crate::sort::LocalString;
 use crate::tr;
 
@@ -181,24 +182,27 @@ fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Re
 fn handler_search(req: &Request, fts: &BookReader) -> Response {
     match req.get_param("query") {
         Some(query) => {
-            let stemming = req.get_param("stemming").unwrap_or_default() == "1";
-            let disjunction = req.get_param("disjunction").unwrap_or_default() == "1";
             let limit: usize = req
                 .get_param("page_size")
                 .unwrap_or_default()
                 .parse()
-                .unwrap_or(DEFAULT_QUERY_HITS);
+                .unwrap_or(DEFAULT_QUERY_LIMIT);
             let page: usize = req
                 .get_param("page")
-                .unwrap_or_default()
-                .parse()
-                .unwrap_or(0);
-            let offset: usize = page * limit;
-            let orderby = match req.get_param("order") {
-                Some(s) => crate::fts::OrderBy::from_str(&s).unwrap_or_default(),
-                None => crate::fts::OrderBy::default(),
-            };
-            match fts.search_as_json(&query, stemming, disjunction, orderby, limit, offset) {
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
+            match fts.search_as_json(&QueryParams {
+                query: &query,
+                stemming: req.get_param("stemming").unwrap_or_default() == "1",
+                disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
+                orderby: req
+                    .get_param("order")
+                    .and_then(|s| OrderBy::from_str(&s).ok())
+                    .unwrap_or_default(),
+                limit,
+                offset: page * limit,
+                std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
+            }) {
                 Ok(json) => Response::from_data("application/json", json).with_no_cache(),
                 Err(e) => Response::text(e.to_string()).with_status_code(500),
             }
@@ -208,18 +212,23 @@ fn handler_search(req: &Request, fts: &BookReader) -> Response {
 }
 
 fn handler_facet(req: &Request, fts: &BookReader) -> Response {
-    let hits: Option<usize> = req
-        .get_param("hits")
-        .map(|x| x.parse().unwrap_or(DEFAULT_QUERY_HITS));
-    let req_query = req.get_param("query");
-    let opt_query = match req_query {
-        Some(ref s) if !s.is_empty() => Some(s.as_str()),
-        _ => None,
-    };
-    let stemming = req.get_param("stemming").unwrap_or_default() == "1";
-    let disjunction = req.get_param("disjunction").unwrap_or_default() == "1";
+    let query = req.get_param("query").unwrap_or_default();
     match req.get_param("path") {
-        Some(path) => match fts.get_facet(&path, opt_query, stemming, disjunction, hits) {
+        Some(path) => match fts.get_facet(
+            &path,
+            &QueryParams {
+                query: query.as_str(),
+                stemming: req.get_param("stemming").unwrap_or_default() == "1",
+                disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
+                orderby: OrderBy::Default,
+                limit: req
+                    .get_param("limit")
+                    .map(|x| x.parse::<usize>().unwrap_or(DEFAULT_QUERY_LIMIT))
+                    .unwrap_or(DEFAULT_QUERY_LIMIT),
+                offset: 0,
+                std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
+            },
+        ) {
             Ok(ref data) => Response::json(data).with_no_cache(),
             Err(e) => Response::text(e.to_string()).with_status_code(500),
         },
@@ -569,7 +578,7 @@ fn opds_facet(
         Some(x) => format!("/{facet}/{x}"),
         None => format!("/{facet}"),
     };
-    match fts.get_facet(&path, None, false, false, None) {
+    match fts.get_facet(&path, &QueryParams::default()) {
         Ok(data) => {
             let mut arr: Vec<(String, u64, String)> = data
                 .into_iter()
@@ -640,11 +649,6 @@ fn opds_search_books(
     fts: &BookReader,
 ) -> Response {
     let (root_url, req_path) = split_request_url(req);
-    let orderby = crate::fts::OrderBy::from_str(orderby).unwrap_or_default();
-    let stemming = true; //TODO: url parameter
-    let disjunction = false; //TODO: url parameter
-    let limit = OPDS_PAGE_ENTRIES;
-    let offset = page * OPDS_PAGE_ENTRIES;
     //split path to base and page
     let mut path_parts = req_path.split('/').map(urlenc).collect::<Vec<String>>();
     let prev_url = if page == 0 || path_parts.len() < 2 {
@@ -654,9 +658,16 @@ fn opds_search_books(
         path_parts[n] = format!("{}", page - 1);
         Some(path_parts.join("/"))
     };
-    match fts.search_as_meta(query, stemming, disjunction, orderby, limit, offset) {
+    let params = QueryParams {
+        query,
+        orderby: OrderBy::from_str(orderby).unwrap_or_default(),
+        limit: OPDS_PAGE_ENTRIES,
+        offset: page * OPDS_PAGE_ENTRIES,
+        ..QueryParams::default()
+    };
+    match fts.search_as_meta(&params) {
         Ok(data) => {
-            let next_url = if data.len() < limit {
+            let next_url = if data.len() < OPDS_PAGE_ENTRIES {
                 None
             } else {
                 let n = path_parts.len() - 1;

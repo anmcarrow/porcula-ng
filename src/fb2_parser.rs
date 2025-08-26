@@ -598,11 +598,11 @@ impl BookFormat for Fb2BookFormat {
                             _ => mode,
                         },
                         XMode::Annotation(_) | XMode::Body(_) => match this_tag.as_ref() {
-                            b"p" => { 
+                            b"p" => {
                                 //ensure that all paragraphs has 'id' attibute
                                 if get_attr_raw(b"id", &mut e.attributes()).is_some() {
                                     res.push(Event::Start(e.to_owned()));
-                                } else { 
+                                } else {
                                     para_num += 1;
                                     let id = format!("_p{para_num}"); //hope this id not used
                                     let id = Attribute::from(("id", id.as_str()));

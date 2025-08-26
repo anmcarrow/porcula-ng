@@ -15,6 +15,7 @@ mod img_resizer;
 mod letter_replacer;
 mod log_reader;
 mod mtime_checker;
+mod query_tokenizer;
 mod sort;
 mod types;
 #[macro_use]

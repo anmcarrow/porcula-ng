@@ -2,17 +2,16 @@ use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD as base64engine};
 #[allow(unused_imports)]
 use log::{debug, error};
 use rand::Rng;
-use regex::Regex;
-//use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use tantivy::collector::{Count, FacetCollector, TopDocs};
 use tantivy::query::{
-    AllQuery, BooleanQuery, FuzzyTermQuery, Occur, Query, QueryParser, RegexQuery, TermQuery,
+    AllQuery, BooleanQuery, EmptyQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, QueryParser,
+    QueryParserError, RegexPhraseQuery, RegexQuery, TermQuery,
 };
 use tantivy::schema::{
-    Document, FAST, Facet, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema,
+    Document, FAST, Facet, Field, FieldType, INDEXED, IndexRecordOption, STORED, STRING, Schema,
     SchemaBuilder, TantivyDocument, Term, TextFieldIndexing, TextOptions, Value,
 };
 use tantivy::tokenizer;
@@ -21,6 +20,7 @@ use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyError};
 
 use crate::letter_replacer::LetterReplacer;
 use crate::mtime_checker::MtimeChecker;
+use crate::query_tokenizer::{Token, TokenKind, TokenOccur, Tokenizer};
 use crate::sort::LocalString;
 
 const MAX_MATCHES_BEFORE_ORDERING: usize = 10000;
@@ -32,29 +32,29 @@ type Result<T> = tantivy::Result<T>;
 
 #[allow(dead_code)]
 struct Fields {
-    facet: Field, // contains: path to file + genre classification + authors catalog
-    id: Field,
-    encoding: Field,
-    length: Field,
-    lang: Field,
-    keyword: Field,
-    date: Field,
-    title: Field,
-    author: Field,
-    src_author: Field,
-    translator: Field,
-    sequence: Field,
-    seqnum: Field,
-    annotation: Field,  //simple tokenizer
-    body: Field,        //simple tokenizer
-    xbody: Field,       //stemmed tokenizer
-    cover_image: Field, //jpeg in base64
-    xtitle: Field,      //stemmed tokenizer
-    xannotation: Field, //stemmed tokenizer
-    sort_title: Field,
-    sort_author: Field,
-    sort_translator: Field,
-    sort_sequence: Field,
+    facet: Field,       //0 contains: path to file + genre classification + authors catalog
+    id: Field,          //1
+    encoding: Field,    //2
+    length: Field,      //3
+    lang: Field,        //4
+    keyword: Field,     //5
+    date: Field,        //6
+    title: Field,       //7
+    author: Field,      //8
+    src_author: Field,  //9
+    translator: Field,  //10
+    sequence: Field,    //11
+    seqnum: Field,      //12
+    annotation: Field,  //13 simple tokenizer
+    body: Field,        //14 simple tokenizer
+    xbody: Field,       //15 stemmed tokenizer
+    cover_image: Field, //16 jpeg in base64
+    xtitle: Field,      //17 stemmed tokenizer
+    xannotation: Field, //18 stemmed tokenizer
+    sort_title: Field,  //19
+    sort_author: Field, //20
+    sort_translator: Field, //21
+    sort_sequence: Field, //22
 }
 
 #[derive(Debug)]
@@ -74,7 +74,7 @@ pub struct BookMeta {
     pub annotation: Option<String>,
 }
 
-#[derive(Default, Eq, PartialEq, Debug, strum::Display, strum::EnumString)]
+#[derive(Default, Clone, Copy, Eq, PartialEq, Debug, strum::Display, strum::EnumString)]
 #[strum(serialize_all = "lowercase")]
 pub enum OrderBy {
     #[default]
@@ -109,14 +109,24 @@ pub struct BookWriter {
 }
 
 pub struct BookReader {
-    index: Index,
     reader: IndexReader,
     schema: Schema,
     fields: Fields,
     def_fields_no_stem: Vec<Field>,
     def_fields_stem: Vec<Field>,
-    stemmed_field_for: HashMap<String, String>, //non-stemmed-field name -> stemmed-field name
-    commit_checker: Mutex<MtimeChecker>,        //for index reload
+    stem_fields: HashMap<&'static str, Field>, //non-stemmed-field name -> stemmed-field
+    commit_checker: Mutex<MtimeChecker>,       //for index reload
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct QueryParams<'a> {
+    pub query: &'a str,
+    pub stemming: bool,
+    pub disjunction: bool,
+    pub orderby: OrderBy,
+    pub limit: usize,
+    pub offset: usize,
+    pub std_parser: bool,
 }
 
 impl Fields {
@@ -494,12 +504,6 @@ fn first_u64_value(doc: &TantivyDocument, field: Field) -> u64 {
     doc.get_first(field).and_then(|v| v.as_u64()).unwrap_or(0)
 }
 
-fn parse_fuzzy_pattern(pat: &str) -> (String, u8) {
-    let distance = pat.matches('~').count();
-    let word = pat.replace('~', "");
-    (word, distance as u8)
-}
-
 impl BookReader {
     pub fn new<P: AsRef<Path>>(index_dir: P, lang: &str) -> Result<BookReader> {
         let index = Index::open_in_dir(index_dir.as_ref())?;
@@ -518,7 +522,6 @@ impl BookReader {
             fields.src_author,
             fields.translator,
             fields.annotation,
-            fields.keyword,
             fields.body,
         ];
         let def_fields_stem: Vec<Field> = vec![
@@ -527,26 +530,24 @@ impl BookReader {
             fields.src_author,
             fields.translator,
             fields.annotation,
-            fields.keyword,
             fields.body,
             fields.xbody,
             fields.xtitle,
             fields.xannotation,
         ];
-        let mut stemmed_field_for = HashMap::new();
-        stemmed_field_for.insert("body".into(), "xbody".into());
-        stemmed_field_for.insert("title".into(), "xtitle".into());
-        stemmed_field_for.insert("annotation".into(), "xannotation".into());
+        let mut stem_fields = HashMap::new();
+        stem_fields.insert("body", fields.xbody);
+        stem_fields.insert("title", fields.xtitle);
+        stem_fields.insert("annotation", fields.xannotation);
         let meta_path = &index_dir.as_ref().join(Path::new("meta.json")); //correspond to tantivy::core::META_FILEPATH
         let commit_checker = Mutex::new(MtimeChecker::new(meta_path));
         Ok(BookReader {
-            index,
             reader,
             schema,
             fields,
             def_fields_no_stem,
             def_fields_stem,
-            stemmed_field_for,
+            stem_fields,
             commit_checker,
         })
     }
@@ -564,22 +565,6 @@ impl BookReader {
             }
             _ => Ok(()),
         }
-    }
-
-    ///parser for search in default fields with|without stemming, with disjunction|disjunction by default
-    fn get_parser(&self, stemming: bool, disjunction: bool) -> QueryParser {
-        let mut parser = QueryParser::for_index(
-            &self.index,
-            if stemming {
-                self.def_fields_stem.clone()
-            } else {
-                self.def_fields_no_stem.clone()
-            },
-        );
-        if !disjunction {
-            parser.set_conjunction_by_default();
-        }
-        parser
     }
 
     /// Extract list of indexed files
@@ -726,17 +711,9 @@ impl BookReader {
         Ok(docs)
     }
 
-    pub fn search_as_json(
-        &self,
-        query: &str,
-        stemming: bool,
-        disjunction: bool,
-        orderby: OrderBy,
-        limit: usize,
-        offset: usize,
-    ) -> Result<String> {
-        let query = self.parse_query(query, stemming, disjunction)?;
-        let docs = self.search_as_docs(&query, orderby, limit, offset)?;
+    pub fn search_as_json(&self, params: &QueryParams) -> Result<String> {
+        let query = self.parse_query(params)?;
+        let docs = self.search_as_docs(&query, params.orderby, params.limit, params.offset)?;
         let matches: Vec<String> = docs.iter().map(|doc| doc.to_json(&self.schema)).collect();
         let total = self.reader.searcher().search(&query, &Count)?;
         Ok(format!(
@@ -746,17 +723,9 @@ impl BookReader {
         ))
     }
 
-    pub fn search_as_meta(
-        &self,
-        query: &str,
-        stemming: bool,
-        disjunction: bool,
-        orderby: OrderBy,
-        limit: usize,
-        offset: usize,
-    ) -> Result<Vec<BookMeta>> {
-        let query = self.parse_query(query, stemming, disjunction)?;
-        let docs = self.search_as_docs(&query, orderby, limit, offset)?;
+    pub fn search_as_meta(&self, params: &QueryParams) -> Result<Vec<BookMeta>> {
+        let query = self.parse_query(params)?;
+        let docs = self.search_as_docs(&query, params.orderby, params.limit, params.offset)?;
         let mut matches = Vec::new();
         for doc in docs {
             let mut zipfile = "".to_string();
@@ -806,26 +775,19 @@ impl BookReader {
         Ok(matches)
     }
 
-    pub fn get_facet(
-        &self,
-        path: &str,
-        query: Option<&str>,
-        stemming: bool,
-        disjunction: bool,
-        hits: Option<usize>,
-    ) -> Result<HashMap<String, u64>> {
+    pub fn get_facet(&self, path: &str, params: &QueryParams) -> Result<HashMap<String, u64>> {
         self.check_for_commit()?;
         let searcher = self.reader.searcher();
         let mut facet_collector = FacetCollector::for_field("facet");
         facet_collector.add_facet(path);
-        let query = match query {
-            Some(q) => self.parse_query(q, stemming, disjunction)?,
-            None => Box::new(AllQuery),
+        let query = match params.query.is_empty() {
+            true => Box::new(AllQuery),
+            false => self.parse_query(params)?,
         };
         let facet_counts = searcher.search(&query, &facet_collector)?;
         let mut facets = HashMap::<String, u64>::new();
-        if let Some(k) = hits {
-            for (facet, count) in facet_counts.top_k(path, k) {
+        if params.limit > 0 {
+            for (facet, count) in facet_counts.top_k(path, params.limit) {
                 facets.insert(facet.to_path_string(), count);
             }
         } else {
@@ -836,109 +798,127 @@ impl BookReader {
         Ok(facets)
     }
 
-    pub fn parse_query(
-        &self,
-        query: &str,
-        stemming: bool,
-        disjunction: bool,
-    ) -> Result<Box<dyn Query>> {
-        //emulate wildcard queries (word* or word?) with regexes
-        let mut words = vec![];
-        let mut regexes = vec![];
-        let mut fuzzy = vec![];
-        let field_re = Regex::new("^([a-z]+):(.+)").unwrap(); // field:query
-        let looks_like_regex = Regex::new(r"[.\])][*+?]").unwrap(); //  foo.* | foo[0-9]+ | (foo)?
-        let looks_like_wildcard = Regex::new(r"[*?]").unwrap(); // foo* | fo?
-        let looks_like_fuzzy = Regex::new(r"~$").unwrap(); // foo~
+    pub fn parse_query(&self, params: &QueryParams) -> Result<Box<dyn Query>> {
+        if params.std_parser {
+            let mut parser = QueryParser::for_index(
+                self.reader.searcher().index(),
+                if params.stemming {
+                    self.def_fields_stem.clone()
+                } else {
+                    self.def_fields_no_stem.clone()
+                },
+            );
+            if !params.disjunction {
+                parser.set_conjunction_by_default();
+            }
+            return Ok(Box::new(parser.parse_query(params.query)?));
+        }
         let mut queries: Vec<(Occur, Box<dyn Query>)> = vec![];
-
-        //simple split query to words
-        for i in query.split_whitespace() {
-            if i == "*" {
-                words.push(i.to_string());
-            } else if looks_like_regex.is_match(i) {
-                regexes.push(i.to_lowercase());
-            } else if looks_like_wildcard.is_match(i) {
-                let re = i.replace('*', ".*").replace('?', ".").to_lowercase();
-                regexes.push(re);
-            } else if looks_like_fuzzy.is_match(i) {
-                fuzzy.push(i.to_lowercase());
-            } else {
-                //replace explicit field name to stemmed field name
-                let word = match stemming {
-                    true => match field_re.captures(i) {
-                        Some(m) => {
-                            let field_name = m.get(1).unwrap().as_str();
-                            let query = m.get(2).unwrap().as_str();
-                            match self.stemmed_field_for.get(field_name) {
-                                Some(f) => format!("{f}:{query}"),
-                                None => i.to_string(),
-                            }
-                        }
-                        None => i.to_string(),
-                    },
-                    false => i.to_string(),
+        for i in Tokenizer::parse(params.query) {
+            let occur = match i.occur {
+                TokenOccur::Default => {
+                    if params.disjunction {
+                        Occur::Should
+                    } else {
+                        Occur::Must
+                    }
+                }
+                TokenOccur::Must => Occur::Must,
+                TokenOccur::MustNot => Occur::MustNot,
+            };
+            if let Some(field_name) = i.field {
+                let f = self.schema.get_field(field_name)?;
+                //replace original field to stemmed field
+                let f = if params.stemming
+                    && let Some(fs) = self.stem_fields.get(field_name)
+                {
+                    *fs
+                } else {
+                    f
                 };
-                words.push(word);
+                let q = self.query_for_token(f, &i)?;
+                queries.push((occur, q));
+            } else {
+                let fields = if params.stemming {
+                    &self.def_fields_stem
+                } else {
+                    &self.def_fields_no_stem
+                };
+                let o2 = match occur {
+                    Occur::Should => Occur::Should,   //any field
+                    Occur::Must => Occur::Should,     //any field too
+                    Occur::MustNot => Occur::MustNot, //none
+                };
+                let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
+                for f in fields.iter() {
+                    let q = self.query_for_token(*f, &i)?;
+                    subqueries.push((o2, q));
+                }
+                let q = BooleanQuery::from(subqueries);
+                queries.push((occur, Box::new(q)));
             }
         }
-        debug!(
-            "debug: words={:?} regexes={:?} fuzzy={:?}",
-            words, regexes, fuzzy
-        );
-        if !words.is_empty() {
-            let std_query = words.join(" ");
-            let parser = self.get_parser(stemming, disjunction);
-            let q = parser.parse_query(&std_query)?;
-            queries.push((Occur::Must, q));
+        match queries.len() {
+            0 => Ok(Box::new(EmptyQuery)),
+            1 => {
+                let single = queries.into_iter().next().unwrap();
+                Ok(single.1)
+            }
+            _ => Ok(Box::new(BooleanQuery::from(queries))),
         }
-        for i in regexes {
-            match field_re.captures(&i) {
-                Some(m) => {
-                    let field_name = m.get(1).unwrap().as_str();
-                    let regex = m.get(2).unwrap().as_str();
-                    let field = self.schema.get_field(field_name)?;
-                    let q = RegexQuery::from_pattern(regex, field)?;
-                    queries.push((Occur::Must, Box::new(q)));
+    }
+
+    fn query_for_token(&self, field: Field, term: &Token) -> Result<Box<dyn Query>> {
+        let text = term.text.to_lowercase();
+        let field_entry = self.schema.get_field_entry(field);
+        let field_type = field_entry.field_type();
+        if let FieldType::Facet(_) = field_type {
+            let t = match Facet::from_text(term.text) {
+                //original upper case
+                Ok(facet) => Term::from_facet(field, &facet),
+                Err(e) => {
+                    return Err(QueryParserError::UnsupportedQuery(format!(
+                        "Invalid facet format {text}, {e}"
+                    ))
+                    .into());
                 }
-                _ => {
-                    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
-                    //search only non-stemmed fields
-                    for field in self.def_fields_no_stem.iter() {
-                        let q = RegexQuery::from_pattern(&i, *field)?; //don't want directly use tantivy_fst::Regex
-                        subqueries.push((Occur::Should, Box::new(q)));
-                    }
-                    let q = BooleanQuery::from(subqueries);
-                    queries.push((Occur::Must, Box::new(q)));
+            };
+            return Ok(Box::new(TermQuery::new(t, IndexRecordOption::Basic)));
+        }
+        match term.kind {
+            TokenKind::Simple => {
+                let t = Term::from_field_text(field, &text);
+                Ok(Box::new(TermQuery::new(t, IndexRecordOption::WithFreqs)))
+            }
+            TokenKind::Regex => Ok(Box::new(RegexQuery::from_pattern(&text, field)?)),
+            TokenKind::Fuzzy => {
+                let t = Term::from_field_text(field, &text);
+                let distance = if let Some(i) = term.dist {
+                    i as u8
+                } else {
+                    1u8
+                };
+                Ok(Box::new(FuzzyTermQuery::new(t, distance, true)))
+            }
+            TokenKind::Phrase => {
+                let terms: Vec<Term> = text
+                    .split_whitespace()
+                    .map(|i| Term::from_field_text(field, i))
+                    .collect();
+                let mut q = PhraseQuery::new(terms);
+                if let Some(slop) = term.dist {
+                    q.set_slop(slop);
                 }
+                Ok(Box::new(q))
+            }
+            TokenKind::RegexPhrase => {
+                let terms: Vec<String> = text.split_whitespace().map(|i| i.to_string()).collect();
+                let mut q = RegexPhraseQuery::new(field, terms);
+                if let Some(slop) = term.dist {
+                    q.set_slop(slop);
+                }
+                Ok(Box::new(q))
             }
         }
-        for i in fuzzy {
-            match field_re.captures(&i) {
-                Some(m) => {
-                    let field_name = m.get(1).unwrap().as_str();
-                    let pat = m.get(2).unwrap().as_str();
-                    let (word, distance) = parse_fuzzy_pattern(pat);
-                    let field = self.schema.get_field(field_name)?;
-                    let term = Term::from_field_text(field, &word);
-                    let q = FuzzyTermQuery::new(term, distance, true);
-                    queries.push((Occur::Must, Box::new(q)));
-                }
-                _ => {
-                    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = vec![];
-                    let (word, distance) = parse_fuzzy_pattern(&i);
-                    //search only non-stemmed fields
-                    for field in self.def_fields_no_stem.iter() {
-                        let term = Term::from_field_text(*field, &word);
-                        let q = FuzzyTermQuery::new(term, distance, true);
-                        subqueries.push((Occur::Should, Box::new(q)));
-                    }
-                    let q = BooleanQuery::from(subqueries);
-                    queries.push((Occur::Must, Box::new(q)));
-                }
-            }
-        }
-        let query = BooleanQuery::from(queries);
-        Ok(Box::new(query))
     }
 }

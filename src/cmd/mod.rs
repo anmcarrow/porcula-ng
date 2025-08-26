@@ -16,14 +16,14 @@ pub use self::query::run_query;
 pub use self::server::run_server;
 
 use crate::assets;
-use crate::fts::BookReader;
+use crate::fts::{BookReader, OrderBy};
 use crate::genre_map::GenreMap;
 use crate::types::BookFormats;
 
 pub const INDEX_SETTINGS_FILE: &str = "porcula_index_settings.json";
 pub const CANCEL_LISTEN_ADDR: &str = "127.0.0.1:13086"; // internal UDP address, 'Porcula' => sum{ ascii_code*(2**index) } => 13086
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083"; // public TCP address
-pub const DEFAULT_QUERY_HITS: usize = 20;
+pub const DEFAULT_QUERY_LIMIT: usize = 20;
 pub const DEFAULT_LANGUAGE: &str = "ru";
 pub const DEFAULT_BASE_URL: &str = "/porcula";
 pub const DEFAULT_ASSETS_DIR: &str = "static";
@@ -213,20 +213,32 @@ impl Default for ServerArgs {
 pub struct QueryArgs {
     #[clap(help=tr!("Query text", "Текст запроса"))]
     pub query: String,
-    #[clap(short = 'H', long, default_value_t = DEFAULT_QUERY_HITS, help=tr!("Limit results to N top hits", "Ограничить число найденных книг"))]
-    pub hits: usize,
+    #[clap(short = 's', long, default_value_t = OrderBy::Default, help=tr!("Result order", "Порядок сортировки"))]
+    pub orderby: OrderBy,
+    #[clap(short = 'L', long, default_value_t = DEFAULT_QUERY_LIMIT, help=tr!("Limit results to N top hits", "Ограничить число найденных книг"))]
+    pub limit: usize,
+    #[clap(short = 'O', long, default_value_t = 0, help=tr!("Skip N results", "Пропустить N найденных книг"))]
+    pub offset: usize,
     #[clap(short = 'x', long, help=tr!("Search in stemmed fields", "Поиск по всем формам слова"))]
-    pub stem: bool,
+    pub stemming: bool,
     #[clap(short = 'o', long="or", help=tr!("Logical OR by default", "Логическое ИЛИ по умолчанию"))]
     pub disjunction: bool,
+    #[clap(short = 'S', long, help=tr!("Use standard query parser", "Использовать стандартный парсер"))]
+    pub std_parser: bool,
 }
 
 #[derive(Args, Debug)]
 pub struct FacetArgs {
     #[clap(help=tr!("Facet path, i.e. '/author/K' or '/genre/fiction/sf'","Путь по категориям, например '/author/K' или '/genre/fiction/sf'"))]
     pub path: String,
-    #[clap(short = 'H', long, default_value_t = DEFAULT_QUERY_HITS, help=tr!("Limit results to N top hits", "Ограничить число найденных книг"))]
-    pub hits: usize,
+    #[clap(short = 'L', long, default_value_t = DEFAULT_QUERY_LIMIT, help=tr!("Limit results to N top hits", "Ограничить число найденных книг"))]
+    pub limit: usize,
+    #[clap(short = 'x', long, help=tr!("Search in stemmed fields", "Поиск по всем формам слова"))]
+    pub stemming: bool,
+    #[clap(short = 'o', long="or", help=tr!("Logical OR by default", "Логическое ИЛИ по умолчанию"))]
+    pub disjunction: bool,
+    #[clap(short = 'S', long, help=tr!("Use standard query parser", "Использовать стандартный парсер"))]
+    pub std_parser: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

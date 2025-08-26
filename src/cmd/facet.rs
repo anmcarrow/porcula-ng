@@ -1,11 +1,16 @@
 use crate::cmd::*;
+use crate::fts::QueryParams;
 
 pub fn run_facet(args: &FacetArgs, app: Application) -> ProcessResult {
     let fts = match app.open_book_reader() {
         Ok(x) => x,
         Err(e) => return ProcessResult::IndexError(e),
     };
-    match fts.get_facet(&args.path, None, false, false, Some(args.hits)) {
+    let params = QueryParams {
+        limit: args.limit,
+        ..QueryParams::default()
+    };
+    match fts.get_facet(&args.path, &params) {
         Ok(res) => {
             println!("{}", serde_json::to_string(&res).unwrap());
             ProcessResult::Ok

@@ -14,7 +14,7 @@
     <script src="jqcloud-1.0.4.min.js"></script>
     <script src="common.js"></script>
     <script>
-        $.getJSON("facet", {path:"/kw",hits:100}, function (facet) {
+        $.getJSON("facet", {path:"/kw",limit:100}, function (facet) {
             // {path: count-value}, path ::= '/kw/<word>'
             var tags = [];
             for (var path in facet) {
