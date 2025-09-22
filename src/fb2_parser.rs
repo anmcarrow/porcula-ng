@@ -258,29 +258,29 @@ impl BookFormat for Fb2BookFormat {
                         },
                         Event::Text(e) => match tag.as_slice() {
                             b"book-title" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     title.push(v.to_string());
                                 }
                             }
                             b"lang" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     //suppose 2-letter language code ISO 639-1
                                     let v = v.chars().take(2).collect::<String>().to_lowercase();
                                     lang.push(v);
                                 }
                             }
                             b"genre" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     genre.push(v.to_string());
                                 }
                             }
                             b"date" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     date.push(v.to_string());
                                 }
                             }
                             b"keywords" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     for i in v.split(',') {
                                         keyword.push(i.trim().to_lowercase());
                                     }
@@ -311,17 +311,17 @@ impl BookFormat for Fb2BookFormat {
                         Event::Text(e) => match tag.as_slice() {
                             //single field for translation / source
                             b"book-title" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     title.push(v.to_string());
                                 }
                             }
                             b"lang" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     lang.push(v.to_string());
                                 }
                             }
                             b"date" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     date.push(v.to_string());
                                 }
                             }
@@ -336,16 +336,16 @@ impl BookFormat for Fb2BookFormat {
                         Event::Start(e) => tag = e.local_name().as_ref().into(),
                         Event::Text(e) => match tag.as_slice() {
                             b"first-name" => {
-                                person.first_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.first_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"middle-name" => {
-                                person.middle_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.middle_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"last-name" => {
-                                person.last_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.last_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"nickname" => {
-                                person.nick_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.nick_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             _ => (),
                         },
@@ -369,16 +369,16 @@ impl BookFormat for Fb2BookFormat {
                         Event::Start(e) => tag = e.local_name().as_ref().into(),
                         Event::Text(e) => match tag.as_slice() {
                             b"first-name" => {
-                                person.first_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.first_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"middle-name" => {
-                                person.middle_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.middle_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"last-name" => {
-                                person.last_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.last_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             b"nickname" => {
-                                person.nick_name = e.unescape().map(|s| s.to_string()).ok()
+                                person.nick_name = e.decode().map(|s| s.to_string()).ok()
                             }
                             _ => (),
                         },
@@ -405,12 +405,12 @@ impl BookFormat for Fb2BookFormat {
                         }
                         Event::Text(e) => match tag.as_slice() {
                             b"id" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     id = Some(v.to_string());
                                 }
                             }
                             b"date" => {
-                                if let Ok(v) = e.unescape() {
+                                if let Ok(v) = e.decode() {
                                     date.push(v.to_string());
                                 }
                             }
@@ -423,7 +423,7 @@ impl BookFormat for Fb2BookFormat {
                     },
                     XMode::Annotation(ref parent) => match event {
                         Event::Text(e) => {
-                            if let Ok(u) = e.unescape() {
+                            if let Ok(u) = e.decode() {
                                 annotation.push(u.to_string());
                             }
                         }
@@ -437,7 +437,7 @@ impl BookFormat for Fb2BookFormat {
                     },
                     XMode::Body(_) => match event {
                         Event::Text(e) => {
-                            if let Ok(u) = e.unescape() {
+                            if let Ok(u) = e.decode() {
                                 body.push(u.to_string());
                             }
                         }
@@ -714,7 +714,7 @@ impl BookFormat for Fb2BookFormat {
                 }
                 Ok(Event::Text(e)) => match mode {
                     XMode::TitleInfo if in_book_title => {
-                        title = e.unescape().unwrap().into_owned();
+                        title = e.decode().unwrap().into_owned();
                         mode
                     }
                     XMode::Binary(id, ct) => {
