@@ -1,5 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 use log::{debug, error};
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::io::BufReader;
 use std::io::prelude::*;
@@ -50,18 +51,14 @@ const APP_INFO: AppInfo = AppInfo {
 };
 
 //language for user messages
-lazy_static! {
-    pub static ref MESSAGE_LANG: String = {
-        std::env::var("LC_MESSAGES")
-            .unwrap_or_else(|_| {
-                std::env::var("LANG").unwrap_or_else(|_| DEFAULT_LANGUAGE.to_string())
-            })
-            .chars()
-            .take(2)
-            .collect::<String>()
-            .to_lowercase()
-    };
-}
+pub static MESSAGE_LANG: Lazy<String> = Lazy::new(|| {
+    std::env::var("LC_MESSAGES")
+        .unwrap_or_else(|_| std::env::var("LANG").unwrap_or_else(|_| DEFAULT_LANGUAGE.to_string()))
+        .chars()
+        .take(2)
+        .collect::<String>()
+        .to_lowercase()
+});
 
 //dumb message translation: first &str is English, second is localized [Russian]
 //all resources compiled in
@@ -128,9 +125,9 @@ pub struct AppArgs {
     #[clap(short, long, default_value_t = String::from("index"), help=tr!("Index directory, read/write",
     "Каталог для индекса, чтение и запись"))]
     pub index_dir: String,
-    #[clap(short, long, default_value_t = String::from("books"), help=tr!("Books directory, read only",
+    #[clap(short, long, help=tr!("Books directory, read only",
     "Каталог с книгами, только чтение"))]
-    pub books_dir: String,
+    pub books_dir: Option<String>,
     #[clap(subcommand)]
     pub command: Option<Command>,
 }
@@ -304,7 +301,7 @@ impl IndexSettings {
                 IndexSettings {
                     langs: vec![DEFAULT_LANGUAGE.to_string()],
                     stemmer: "off".to_string(),
-                    books_dir: args.books_dir.clone(),
+                    books_dir: args.books_dir.clone().unwrap_or_default(),
                     options: ParseOpts {
                         body: true,
                         xbody: true,

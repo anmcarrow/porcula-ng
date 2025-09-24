@@ -1,4 +1,3 @@
-use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -16,7 +15,7 @@ impl GenreMap {
         let mut pc = HashMap::new();
         let mut tr = HashMap::new();
         let mut category: String = "misc".to_string();
-        let re = Regex::new(r"([#/]?)([^=]+)=(.+)").unwrap();
+        let re = regex! { r"([#/]?)([^=]+)=(.+)" };
         for i in reader.lines() {
             match i {
                 Ok(line) => {

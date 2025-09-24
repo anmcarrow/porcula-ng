@@ -1,6 +1,5 @@
 use crate::cmd::*;
 use crate::fts::{OrderBy, QueryParams};
-use regex::Regex;
 use std::borrow::Cow;
 
 pub fn run_query(args: &QueryArgs, app: Application) -> ProcessResult {
@@ -26,6 +25,6 @@ pub fn run_query(args: &QueryArgs, app: Application) -> ProcessResult {
 }
 
 fn remove_image_cover(json: &str) -> Cow<'_, str> {
-    let re = Regex::new("\"cover_image\":\\[[^\\]]+\\],").unwrap();
+    let re = regex! { "\"cover_image\":\\[[^\\]]+\\]," };
     re.replace_all(json, "")
 }

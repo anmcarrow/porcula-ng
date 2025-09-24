@@ -1,7 +1,6 @@
 use encoding_rs::Encoding;
 use log::{debug, error, info};
 use rayon::prelude::*;
-use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::DirEntry;
 use std::net::UdpSocket;
@@ -530,11 +529,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
 }
 
 // extract number from string and left-pad it
-lazy_static! {
-    static ref RE_NUMBER: Regex = Regex::new(r"[0-9]{2,9}").unwrap();
-}
 fn get_numeric_sort_key(filename: &str) -> String {
-    match RE_NUMBER.find(filename) {
+    let number_re = regex! { r"[0-9]{2,9}" };
+    match number_re.find(filename) {
         Some(n) => format!("{:0>9}", n.as_str()),
         None => filename.to_string(),
     }

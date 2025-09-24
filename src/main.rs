@@ -1,12 +1,12 @@
 #[macro_use]
 extern crate rouille;
-#[macro_use]
-extern crate lazy_static;
 
 use log::{LevelFilter, debug, info};
 use std::collections::HashMap;
 use std::path::Path;
 
+#[macro_use]
+mod lazy_regex;
 mod assets;
 mod fb2_parser;
 mod fts;
@@ -83,8 +83,12 @@ fn main() -> ProcessResult {
         Err(e) => return ProcessResult::IndexError(e),
     };
 
-    let mut books_path = Path::new(&index_settings.books_dir).to_path_buf();
-    books_path = match books_path.canonicalize() {
+    let books_path = match args.books_dir {
+        Some(path) => Path::new(&path).to_path_buf(), // from command line
+        None => Path::new(&index_settings.books_dir).to_path_buf(), // from config
+    };
+
+    let books_path = match books_path.canonicalize() {
         Ok(x) => x,
         Err(e) => {
             return ProcessResult::ConfigError(format!(

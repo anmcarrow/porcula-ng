@@ -14,8 +14,6 @@ NO SUPPORT:
   * range,set,date terms
 */
 
-use regex::Regex;
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenOccur {
     Default,
@@ -42,21 +40,6 @@ pub struct Token<'a> {
     pub dist: Option<u32>, // slop | distance
 }
 
-lazy_static! {
-    static ref FIELD_RE: Regex = {
-      Regex::new(r"^([a-z]+):").unwrap() // field:query
-    };
-    static ref PHRASE_RE: Regex = {
-        Regex::new("^\"([^\"]+\\s[^\"]+)\"(?:~([0-9]+))?").unwrap() // "foo bar" | "foo bar"~slop !!! at least two words
-    };
-    static ref REGEX_RE: Regex = {
-        Regex::new(r"(\S[*+?{])|[\[|]").unwrap() //  fo.* | fo[0-9]+ | foo? | fo{2} | f[ou] | f(o|u)
-    };
-    static ref FUZZY_RE: Regex = {
-        Regex::new(r"^(\S+)~([0-9]+)?").unwrap() // woord~ | woord~1
-    };
-}
-
 pub struct Tokenizer<'a> {
     s: &'a str,
 }
@@ -70,6 +53,10 @@ impl<'a> Tokenizer<'a> {
 impl<'a> Iterator for Tokenizer<'a> {
     type Item = Token<'a>;
     fn next(&mut self) -> Option<Self::Item> {
+        let field_re = regex! { r"^([a-z]+):" }; // field:query
+        let phrase_re = regex! { "^\"([^\"]+\\s[^\"]+)\"(?:~([0-9]+))?" }; // "foo bar" | "foo bar"~slop !!! at least two words
+        let regex_re = regex! { r"(\S[*+?{])|[\[|]" }; //  fo.* | fo[0-9]+ | foo? | fo{2} | f[ou] | f(o|u)
+        let fuzzy_re = regex! { r"^(\S+)~([0-9]+)?" }; // woord~ | woord~1
         self.s = self.s.trim_start();
         let occur = match self.s.chars().next() {
             Some('+') => {
@@ -86,7 +73,7 @@ impl<'a> Iterator for Tokenizer<'a> {
             return None;
         }
         // field:
-        let field: Option<&str> = match FIELD_RE.captures(self.s) {
+        let field: Option<&str> = match field_re.captures(self.s) {
             Some(m) => {
                 let p = m.get(0).unwrap().as_str(); //total
                 let f = m.get(1).unwrap().as_str(); //field
@@ -96,14 +83,14 @@ impl<'a> Iterator for Tokenizer<'a> {
             None => None,
         };
         let result;
-        if let Some(m) = PHRASE_RE.captures(self.s) {
+        if let Some(m) = phrase_re.captures(self.s) {
             // "phrase"
             let p = m.get(0).unwrap().as_str(); //total
             let text = m.get(1).unwrap().as_str(); //phrase
             self.s = &self.s[p.len()..];
             //slop
             let dist = m.get(2).and_then(|v| v.as_str().parse::<u32>().ok());
-            result = match REGEX_RE.is_match(text) {
+            result = match regex_re.is_match(text) {
                 true => Token {
                     kind: TokenKind::RegexPhrase,
                     occur,
@@ -126,7 +113,7 @@ impl<'a> Iterator for Tokenizer<'a> {
                 None => (self.s, &self.s[0..0]),
             };
             let text = text.trim_matches('"');
-            if let Some(m) = FUZZY_RE.captures(text) {
+            if let Some(m) = fuzzy_re.captures(text) {
                 // woord# | woord#1
                 let text = m.get(1).unwrap().as_str(); //woord
                 let dist = m.get(2).and_then(|v| v.as_str().parse::<u32>().ok()); //distance
@@ -139,7 +126,7 @@ impl<'a> Iterator for Tokenizer<'a> {
                 };
             } else {
                 let dist = None;
-                result = match REGEX_RE.is_match(text) {
+                result = match regex_re.is_match(text) {
                     true => Token {
                         kind: TokenKind::Regex,
                         occur,

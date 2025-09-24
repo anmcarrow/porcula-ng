@@ -1,12 +1,11 @@
+use once_cell::sync::Lazy;
 use std::cmp::{Ordering, PartialOrd};
 use std::collections::HashMap;
 
-lazy_static! {
-    static ref ORDER: HashMap::<char, usize> = {
-        const ORDERED: &str = "АаБбВвГгДдЕеЁёЖжЗзИиЙйКкЛлМмНнОоПпРрСсТтУуФфХхЦцЧчШшЩщЪъЫыЬьЭэЮюЯяAaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz0123456789";
-        ORDERED.chars().enumerate().map(|i| (i.1, i.0)).collect()
-    };
-}
+static ORDER: Lazy<HashMap<char, usize>> = Lazy::new(|| {
+    const ORDERED: &str = "АаБбВвГгДдЕеЁёЖжЗзИиЙйКкЛлМмНнОоПпРрСсТтУуФфХхЦцЧчШшЩщЪъЫыЬьЭэЮюЯяAaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz0123456789";
+    ORDERED.chars().enumerate().map(|i| (i.1, i.0)).collect()
+});
 
 /// wrapper type for &str for custom collation
 #[derive(Eq, PartialEq, Debug)]
