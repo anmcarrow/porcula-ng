@@ -193,7 +193,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     zip_files.sort_by_key(|x| get_numeric_sort_key(x.file_name().to_str().unwrap_or_default()));
     let zip_total_count = zip_files.len();
     let zip_total_size = zip_files.iter().fold(0, |acc, entry| {
-        acc + entry.metadata().map(|m| m.len()).unwrap_or(0)
+        acc + std::fs::metadata(entry.path())
+            .map(|m| m.len())
+            .unwrap_or(0)
     });
 
     if !delta {
@@ -320,8 +322,12 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                 break;
             }
             let os_filename = &entry.file_name();
-            let zip_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            let zip_progress_pct = zip_progress_size * 100 / zip_total_size;
+            let zip_size = std::fs::metadata(entry.path()).map(|m| m.len()).unwrap_or(0);
+            let zip_progress_pct = if zip_total_size == 0 {
+                0
+            } else {
+                zip_progress_size * 100 / zip_total_size
+            };
             let zipfile = os_filename.to_str().expect("invalid filename");
             if let Some(indexed) = &indexed_books
                 && let Some(IndexedFiles::Whole) = indexed.get(zipfile)
@@ -567,7 +573,7 @@ fn decode_filename(raw_filename: &[u8]) -> Option<String> {
 }
 
 fn is_zip_file(entry: &DirEntry) -> bool {
-    entry.metadata().map(|e| e.is_file()).unwrap_or(false)
+    entry.metadata().map(|e| !e.is_dir()).unwrap_or(false)
         && file_extension(entry.file_name().to_str().unwrap_or("")) == ".zip"
 }
 
