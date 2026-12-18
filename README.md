@@ -1,17 +1,18 @@
 # porcula-ng
 
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
-[![RustSec audit (dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Adev)
-[![RustSec audit (main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
+[![RustSec audit](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
 [![Container: GHCR](https://img.shields.io/badge/container-GHCR-blue?logo=docker)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-porcula-ng is a Rust application for searching a local collection of FictionBook
-(FB2) books stored in ZIP archives. It provides full-text search, an OPDS
-catalog, a web interface and an in-browser book viewer. It is a fork of
-[porcula-rs](https://github.com/porcula/porcula-rs).
+Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
+(FB2) files stored in ZIP archives. It provides full-text search, an OPDS API, a minimal web interface and in-browser 
+book viewer. It created and developing as a small and fast alternative for a more complex and resource-consuming 
+"home e-library" selfhosted services.
 
-This version is regularly updated and tested on Linux and macOS. The current
+Porcula-NG is an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
+
+This version is regularly updated and tested on Docker/Podman on Linux and MacOS hosts. The current
 GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
 ## Features
@@ -106,6 +107,8 @@ information and may not work well on every device.
 
 The OPDS implementation includes compatibility checks for OPDS 1.2; this is
 not a claim of complete compatibility with every OPDS client or version.
+Indexed cover images and thumbnails are available in OPDS clients, including
+KOReader. Covers are unavailable when indexing was performed with `--cover=off`.
 
 For all options:
 
@@ -160,7 +163,8 @@ publishing the container image. A separate RustSec workflow audits the locked
 Rust dependencies on pushes and pull requests to `dev` and `main`, and weekly
 on the default branch. The audit fails for reported vulnerabilities; other
 advisories, including unmaintained dependencies, are reported as warnings.
-The badges show workflow status, not a guarantee that the application is secure.
+The RustSec badge shows the workflow status for `main`, not a guarantee that
+the application is secure.
 
 ## Versioning
 
@@ -169,7 +173,7 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.2-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.3-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
@@ -186,7 +190,14 @@ can make a lot of noise on your disk.
 
 ## Changelog
 
-### 0.7.2 (upcoming)
+### 0.7.3
+
+- Replaced Rouille with Axum and removed `chrono` and `atom_syndication`.
+- Fixed links to books in nested ZIP directories in OPDS and the web interface.
+- Added indexed OPDS cover images and thumbnails for clients such as KOReader.
+- Added RustSec auditing and expanded HTTP and OPDS compatibility tests.
+
+### 0.7.2
 
 - Updated dependencies and hardened the container: it runs without root, and
   certificates and keys are excluded from the build context.
