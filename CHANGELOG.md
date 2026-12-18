@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.4
+
+- Moved the web interface to `/` and changed the author, genre, keyword and
+  index-management pages to extensionless URLs.
+- Moved OPDS, OpenSearch, book and cover URLs to the root. **Breaking change:**
+  `/porcula/*` URLs are no longer supported; update clients and proxy rules.
+- Added `POST /indexupdate/start` and `GET /indexupdate/status` for incremental
+  indexing and status reporting with the last 10 log lines.
+- Prevented concurrent indexing starts and fixed log-tail handling for files
+  without a final newline.
+
 ## 0.7.3
 
 - Replaced Rouille with Axum and removed unmaintained HTTP dependencies.

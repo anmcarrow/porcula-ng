@@ -300,7 +300,7 @@ var book_stored = 0;
 var book_idx = null;
 var min_idx = 0;
 var min_d = '9999';
-var book_id = window.location.pathname.replace('/porcula/book/','').replace('/render','');
+var book_id = window.location.pathname.replace(/^\/book\//,'').replace(/\/render$/,'');
 var state = { id: book_id, p: "", m:[], c:0 };
 
 for (var i=0; i<max_book_stored; i++) { //LRU cache

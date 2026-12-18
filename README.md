@@ -87,8 +87,8 @@ After indexing, start the server:
 porcula
 ```
 
-Open [http://127.0.0.1:8083/porcula/home.html](http://127.0.0.1:8083/porcula/home.html).
-For OPDS clients, use `http://127.0.0.1:8083/porcula/opds`, replacing the
+Open [http://127.0.0.1:8083/](http://127.0.0.1:8083/). Index management is available at `/indexupdate`.
+For OPDS clients, use `http://127.0.0.1:8083/opds`, replacing the
 address as appropriate when accessing the server through a proxy.
 
 To listen on another address:
@@ -117,6 +117,38 @@ porcula --help
 porcula index --help
 porcula server --help
 ```
+
+## Index update HTTP API
+
+The index must already exist. These endpoints manage the same incremental
+indexer as the `/indexupdate` page:
+
+```sh
+# Start an update; no request body is required.
+curl -X POST http://127.0.0.1:8083/indexupdate/start
+
+# Read the current status.
+curl http://127.0.0.1:8083/indexupdate/status
+```
+
+The POST response contains `id` and `code`; it returns HTTP 409 if an update
+is already running. The GET response is JSON, for example:
+
+```json
+{"running":false,"pid":null,"exit_code":0,"log":["Indexing completed"]}
+```
+
+`pid` and `exit_code` are `null` when unavailable. `log` contains up to the
+last 10 lines, or an empty array if the log does not exist. A log read error
+returns HTTP 500.
+
+**Protect access through an external reverse proxy.** At minimum require a
+login and password for `/indexupdate` and its subpaths, and for the existing
+management endpoints `/index/start`, `/index/stop`, `/index/state`, and
+`/index/log`; otherwise those endpoints bypass protection of `/indexupdate`.
+Use HTTPS, prevent direct backend access, and preferably protect the entire
+service. For password-protected endpoints, `curl --user username` prompts for
+the password. Authentication is not provided by Porcula itself.
 
 ## Containers and local testing
 
@@ -173,13 +205,13 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.3-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.4-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
 
 In the container, `/VERSIONS.md` records the same application version reported
-by `porcula --version` and `/porcula/about`. See [CHANGELOG.md](CHANGELOG.md)
+by `porcula --version` and `/about`. See [CHANGELOG.md](CHANGELOG.md)
 for release notes.
 
 ## License and name
@@ -189,6 +221,11 @@ Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
 can make a lot of noise on your disk.
 
 ## Changelog
+
+### 0.7.4
+
+- Moved the web interface and APIs to root URLs; `/porcula/*` is no longer supported.
+- Added HTTP endpoints to start indexing and check its status and recent log.
 
 ### 0.7.3
 

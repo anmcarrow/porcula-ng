@@ -38,6 +38,14 @@ struct ProcessState {
     code: Option<i32>,
 }
 
+#[derive(Serialize)]
+struct IndexStatus {
+    running: bool,
+    pid: Option<u32>,
+    exit_code: Option<i32>,
+    log: Vec<String>,
+}
+
 pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     let fts = match app.open_book_reader() {
         Ok(x) => x,
@@ -65,7 +73,7 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     );
     info!("{:?}", &app.index_settings.options);
     info!(
-        "{}: http://{}/porcula/home.html",
+        "{}: http://{}/",
         tr!["Application", "Приложение"],
         &args.listen
     );
@@ -112,11 +120,18 @@ async fn serve_request(
 
 fn dispatch(request: &Request, state: &ServerState) -> Response {
     debug!("req {}", request.raw_url());
-    let stripped = request.remove_prefix(DEFAULT_BASE_URL);
-    let req = stripped.as_ref().unwrap_or(request);
+    let req = request;
     let path = req.url();
-    {
-        let relative = path.trim_start_matches('/');
+    if req.method == axum::http::Method::GET {
+        let relative = match req.raw_path() {
+            "/" => "index.html",
+            "/indexupdate" => "indexupdate.html",
+            "/authors" => "authors.html",
+            "/genres" => "genres.html",
+            "/keywords" => "keywords.html",
+            _ if path.ends_with(".html") || path.ends_with(".htm") => "",
+            _ => path.trim_start_matches('/'),
+        };
         if Path::new(relative)
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
@@ -151,7 +166,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                 return response;
             }
         }
-        if let Some(asset) = path.split('/').nth(1).and_then(assets::get) {
+        if let Some(asset) = assets::get(relative) {
             return Response::from_data(asset.content_type, asset.content)
                 .with_public_cache(CACHE_STATIC_ASSET);
         }
@@ -236,7 +251,10 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
         }
         ("GET", ["index", "log"]) => get_index_log(req, app),
         ("GET", ["index", "state"]) => get_indexer_state(req, &state.indexer_process),
-        ("POST", ["index", "start"]) => index_start(req, app, &state.indexer_process),
+        ("GET", ["indexupdate", "status"]) => get_indexer_status(app, &state.indexer_process),
+        ("POST", ["index", "start"] | ["indexupdate", "start"]) => {
+            index_start(req, app, &state.indexer_process)
+        }
         ("POST", ["index", "stop"]) => index_stop(req, &state.indexer_process),
         _ => Response::empty_404(),
     }
@@ -270,9 +288,9 @@ fn root_url(req: &Request) -> String {
     format!("{proto}://{host}")
 }
 
-// Request -> ("http://server:port", "/prefix/path")
+// Request -> ("http://server:port", "/path?query")
 fn split_request_url(req: &Request) -> (String, String) {
-    (root_url(req), format!("/porcula{}", req.url()))
+    (root_url(req), req.raw_url().to_owned())
 }
 
 fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Response {
@@ -436,7 +454,7 @@ fn handler_opensearch_xml(req: &Request) -> Response {
     <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
       <ShortName>Porcula</ShortName>
       <Description>Library search</Description>
-      <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="{}/porcula/opds/search/title/{{searchTerms}}/0"/>
+      <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="{}/opds/search/title/{{searchTerms}}/0"/>
       <Language>ru-RU</Language>
       <OutputEncoding>UTF-8</OutputEncoding>
       <InputEncoding>UTF-8</InputEncoding>
@@ -484,12 +502,12 @@ fn opds_response(
     prev_url: Option<String>,
     next_url: Option<String>,
 ) -> Response {
-    let abs_url = format!("{root}/porcula{path}",);
+    let abs_url = format!("{root}{path}");
     let mut links = vec![
         Link::new(&abs_url, "self", Some(kind.mime_type())),
-        Link::new("/porcula/opds", "start", atom_nav_mime_type()),
+        Link::new("/opds", "start", atom_nav_mime_type()),
         Link::new(
-            "/porcula/opensearch",
+            "/opensearch",
             "search",
             Some("application/opensearchdescription+xml"),
         ),
@@ -522,7 +540,7 @@ fn opds_root(req: &Request, fts: &BookReader) -> Response {
         ("m:1", "author", tr!["By author", "По авторам"]),
         ("m:2", "genre", tr!["By genre", "По жанрам"]),
     ] {
-        let rel_url = format!("/porcula/opds/{path}");
+        let rel_url = format!("/opds/{path}");
         let links = vec![
             Link::new(format!("{root_url}{rel_url}"), "alternate", None),
             Link::new(rel_url, "subsection", atom_nav_mime_type()),
@@ -553,7 +571,7 @@ fn opds_search_where(req: &Request, query: &str) -> Response {
         ("body", tr!["Search in book text", "Поиск по тексту книги"]),
         ("sequence", tr!["Search in series", "Поиск по серии книг"]),
     ] {
-        let rel_url = format!("/porcula/opds/search/{field}/{}/0", urlenc(query));
+        let rel_url = format!("/opds/search/{field}/{}/0", urlenc(query));
         let links = vec![
             Link::new(format!("{root_url}{rel_url}"), "alternate", None),
             Link::new(rel_url, "subsection", atom_nav_mime_type()),
@@ -618,7 +636,7 @@ fn opds_facet(
                 if prefix.is_some() {
                     path.push_str("/0");
                 }
-                let rel_url = format!("/porcula/opds{}", &path);
+                let rel_url = format!("/opds{}", &path);
                 let abs_url = format!("{}{}", &root_url, &rel_url);
                 let links = vec![
                     Link::new(&abs_url, "alternate", None),
@@ -652,15 +670,10 @@ fn opds_search_books(
     fts: &BookReader,
 ) -> Response {
     let (root_url, req_path) = split_request_url(req);
-    //split path to base and page
-    let mut path_parts = req_path.split('/').map(urlenc).collect::<Vec<String>>();
-    let prev_url = if page == 0 || path_parts.len() < 2 {
-        None
-    } else {
-        let n = path_parts.len() - 1;
-        path_parts[n] = format!("{}", page - 1);
-        Some(path_parts.join("/"))
-    };
+    let base_path = req.raw_path().rsplit_once('/').map(|(base, _)| base);
+    let query_suffix = req.raw_url().find('?').map_or("", |n| &req.raw_url()[n..]);
+    let page_url = |page| base_path.map(|base| format!("{base}/{page}{query_suffix}"));
+    let prev_url = page.checked_sub(1).and_then(page_url);
     let params = QueryParams {
         query,
         orderby: OrderBy::from_str(orderby).unwrap_or_default(),
@@ -673,9 +686,7 @@ fn opds_search_books(
             let next_url = if data.len() < OPDS_PAGE_ENTRIES {
                 None
             } else {
-                let n = path_parts.len() - 1;
-                path_parts[n] = format!("{}", page + 1);
-                Some(path_parts.join("/"))
+                page.checked_add(1).and_then(page_url)
             };
             let mut e = Vec::new();
             for i in data {
@@ -696,13 +707,9 @@ fn opds_search_books(
 }
 
 fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String, String>) -> Entry {
-    let rel_url = format!(
-        "/porcula/book/{}/{}",
-        urlenc(&book.zipfile),
-        urlenc(&book.filename)
-    );
+    let rel_url = format!("/book/{}/{}", urlenc(&book.zipfile), urlenc(&book.filename));
     let cover_url = format!(
-        "/porcula/cover/{}/{}",
+        "/cover/{}/{}",
         urlenc(&book.zipfile),
         urlenc(&book.filename)
     );
@@ -776,10 +783,9 @@ fn get_index_log(req: &Request, app: &Application) -> Response {
     }
 }
 
-fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
+fn process_state(child: &mut Option<Child>) -> ProcessState {
     let mut state = ProcessState::default();
-    let mut guard = index_process.lock().unwrap();
-    if let Some(ref mut child) = *guard {
+    if let Some(child) = child {
         state.id = Some(child.id());
         if let Ok(Some(exit_status)) = child.try_wait() {
             state.id = None;
@@ -789,13 +795,39 @@ fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
     state
 }
 
+fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
+    process_state(&mut index_process.lock().unwrap())
+}
+
 fn get_indexer_state(_req: &Request, indexer_process: &IndexerProcess) -> Response {
     let state = check_indexer_state(indexer_process);
     Response::json::<ProcessState>(&state)
 }
 
-fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProcess) -> Response {
+fn get_indexer_status(app: &Application, indexer_process: &IndexerProcess) -> Response {
     let state = check_indexer_state(indexer_process);
+    let log = match crate::log_reader::read(app.index_path.join("index.log"), -1, 10) {
+        Ok(log) => log.lines().map(str::to_owned).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            log::error!("Failed to read index log: {error}");
+            return Response::json(&serde_json::json!({"error": "Failed to read index log"}))
+                .with_status_code(500)
+                .with_no_cache();
+        }
+    };
+    Response::json(&IndexStatus {
+        running: state.id.is_some(),
+        pid: state.id,
+        exit_code: state.code,
+        log,
+    })
+    .with_no_cache()
+}
+
+fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProcess) -> Response {
+    let mut guard = indexer_process.lock().unwrap();
+    let state = process_state(&mut guard);
     if let Some(pid) = state.id {
         let text = format!("Indexer still running, pid={pid}");
         return Response::text(text).with_status_code(409);
@@ -804,33 +836,29 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
     let mut log_path = index_path.clone();
     log_path.push("index.log");
     let executable = std::env::current_exe().unwrap();
-    let log_file1 = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .unwrap();
-    let log_file2 = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .unwrap();
+    let log_file1 = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => file,
+        Err(error) => return Response::text(error.to_string()).with_status_code(500),
+    };
+    let log_file2 = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => file,
+        Err(error) => return Response::text(error.to_string()).with_status_code(500),
+    };
     let stdout = Stdio::from(log_file1);
     let stderr = Stdio::from(log_file2);
     let child = Command::new(executable)
         .arg("-i")
         .arg(index_path)
+        .arg("--books-dir")
+        .arg(&app.books_path)
         .arg("index")
         .stdout(stdout)
         .stderr(stderr)
         .spawn();
     match child {
         Ok(c) => {
-            {
-                // mutex scope
-                let indexer_process = indexer_process.clone();
-                let mut guard = indexer_process.lock().unwrap();
-                *guard = Some(c);
-            }
+            *guard = Some(c);
+            drop(guard);
             get_indexer_state(req, indexer_process)
         }
         Err(e) => Response::text(e.to_string()).with_status_code(500),
@@ -925,7 +953,7 @@ mod opds_tests {
         assert_eq!(self_links[0].0, id);
         assert_eq!(self_links[0].1.as_deref(), Some(kind.mime_type()));
         assert_eq!(links(feed, "start")[0].1.as_deref(), atom_nav_mime_type());
-        assert_eq!(links(feed, "search")[0].0, "/porcula/opensearch");
+        assert_eq!(links(feed, "search")[0].0, "/opensearch");
         assert_eq!(
             links(feed, "search")[0].1.as_deref(),
             Some("application/opensearchdescription+xml")
@@ -995,7 +1023,7 @@ mod opds_tests {
             description
                 .contains(r#"type="application/atom+xml;profile=opds-catalog;kind=acquisition""#)
         );
-        assert!(description.contains("/porcula/opds/search/title/{searchTerms}/0"));
+        assert!(description.contains("/opds/search/title/{searchTerms}/0"));
     }
 
     #[test]
@@ -1024,8 +1052,8 @@ mod opds_tests {
             "/opds/search/title/test/1?x=1&y=\"2\"",
             vec![entry],
             OpdsFeedKind::Acquisition,
-            Some("/porcula/opds/search/title/test/0".into()),
-            Some("/porcula/opds/search/title/test/2".into()),
+            Some("/opds/search/title/test/0".into()),
+            Some("/opds/search/title/test/2".into()),
         ));
         parse_feed(&body, &headers, OpdsFeedKind::Acquisition);
         let doc = Document::parse(&body).unwrap();

@@ -22,7 +22,7 @@
                 if (!match) continue;
                 var code = match[1];
                 var v = +facet[path];
-                var url = 'home.html?query=facet:"'+ path + '"';
+                var url = '/?query=facet:"'+ path + '"';
                 tags.push({ text: code, weight: v,  link: url });
             }
             tags.sort(function(a,b) {

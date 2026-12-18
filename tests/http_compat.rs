@@ -59,7 +59,7 @@ fn request_with_headers(
 }
 
 #[test]
-fn http_catalog_remains_compatible() {
+fn http_catalog_uses_root_urls() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -111,19 +111,29 @@ fn http_catalog_remains_compatible() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let active_books = dir.join("active-books");
+    std::fs::create_dir(&active_books).unwrap();
+    std::fs::copy(books.join("books.zip"), active_books.join("books.zip")).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
+    std::fs::create_dir(dir.join("static")).unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static/index.html"),
+        dir.join("static/index.html"),
+    )
+    .unwrap();
     let child = Command::new(binary)
         .args([
             "--books-dir",
-            books.to_str().unwrap(),
+            active_books.to_str().unwrap(),
             "--index-dir",
             index.to_str().unwrap(),
             "server",
             "--listen",
             &format!("127.0.0.1:{port}"),
         ])
+        .current_dir(&dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -136,9 +146,12 @@ fn http_catalog_remains_compatible() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    let (status, headers, body) = request(server.port, "GET", "/porcula/home.html");
+    let (status, headers, body) = request(server.port, "GET", "/?query=Example");
     assert_eq!(status, 200);
-    assert!(!body.is_empty());
+    let home = String::from_utf8(body).unwrap();
+    for link in ["/authors", "/genres", "/keywords", "/indexupdate"] {
+        assert!(home.contains(&format!("href=\"{link}\"")));
+    }
     let etag = headers
         .lines()
         .find_map(|line| {
@@ -149,20 +162,47 @@ fn http_catalog_remains_compatible() {
     let (status, _, body) = request_with_headers(
         server.port,
         "GET",
-        "/porcula/home.html",
+        "/",
         &format!("If-None-Match: {etag}\r\n"),
     );
     assert_eq!(status, 304);
     assert!(body.is_empty());
-    let (status, _, body) = request(server.port, "GET", "/porcula/about");
+    std::fs::remove_file(server.dir.join("static/index.html")).unwrap();
+    let (status, headers, body) = request(server.port, "GET", "/");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("max-age=86400"));
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("href=\"/indexupdate\"")
+    );
+    for (path, text) in [
+        ("/authors", "Список авторов"),
+        ("/genres", "Cписок жанров"),
+        ("/keywords", "ключевых слов"),
+        ("/indexupdate", "Индексация книг"),
+    ] {
+        let (status, headers, body) = request(server.port, "GET", path);
+        assert_eq!(status, 200, "{path}");
+        assert!(headers.to_ascii_lowercase().contains("text/html"));
+        assert!(String::from_utf8(body).unwrap().contains(text), "{path}");
+    }
+    for path in [
+        "/porcula/home.html",
+        "/porcula/opds",
+        "/home.html",
+        "/index.html",
+        "/authors.html",
+        "/genres.html",
+        "/keywords.html",
+        "/indexupdate.html",
+    ] {
+        assert_eq!(request(server.port, "GET", path).0, 404, "{path}");
+    }
+    let (status, _, body) = request(server.port, "GET", "/about");
     assert_eq!(status, 200);
     assert!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["version"].is_string());
-    assert_eq!(request(server.port, "GET", "/about").0, 200);
-    let (status, headers, body) = request(
-        server.port,
-        "GET",
-        "/porcula/search?query=Example&page_size=5",
-    );
+    let (status, headers, body) = request(server.port, "GET", "/search?query=Example&page_size=5");
     assert_eq!(status, 200);
     assert!(
         headers
@@ -183,18 +223,18 @@ fn http_catalog_remains_compatible() {
     let indexed_cover = STANDARD_NO_PAD
         .decode(indexed_book["cover_image"][0].as_str().unwrap())
         .unwrap();
-    assert_eq!(
-        request(server.port, "GET", "/porcula/facet?path=%2Fauthor").0,
-        200
-    );
-    let (status, headers, _) = request(server.port, "GET", "/porcula/opensearch");
+    assert_eq!(request(server.port, "GET", "/facet?path=%2Fauthor").0, 200);
+    let (status, headers, body) = request(server.port, "GET", "/opensearch");
     assert_eq!(status, 200);
     assert!(
         headers
             .to_ascii_lowercase()
             .contains("application/opensearchdescription+xml")
     );
-    let (status, headers, body) = request(server.port, "GET", "/porcula/opds");
+    assert!(String::from_utf8(body).unwrap().contains(&format!(
+        "http://127.0.0.1:{port}/opds/search/title/{{searchTerms}}/0"
+    )));
+    let (status, headers, body) = request(server.port, "GET", "/opds?x=1&y=2");
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("kind=navigation"));
     let body = String::from_utf8(body).unwrap();
@@ -204,6 +244,12 @@ fn http_catalog_remains_compatible() {
             .root_element()
             .has_tag_name(("http://www.w3.org/2005/Atom", "feed"))
     );
+    assert!(navigation.root_element().children().any(|node| {
+        node.has_tag_name(("http://www.w3.org/2005/Atom", "link"))
+            && node.attribute("rel") == Some("self")
+            && node.attribute("href")
+                == Some(format!("http://127.0.0.1:{port}/opds?x=1&y=2").as_str())
+    }));
     assert_eq!(
         navigation
             .descendants()
@@ -211,20 +257,37 @@ fn http_catalog_remains_compatible() {
             .count(),
         2
     );
-    let (status, headers, body) =
-        request(server.port, "GET", "/porcula/opds/search/title/Example/0");
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/opds/search/title/Example%20Book/1?x=1&y=2",
+    );
+    assert_eq!(status, 200);
+    let body = String::from_utf8(body).unwrap();
+    let feed = roxmltree::Document::parse(&body).unwrap();
+    assert!(feed.root_element().children().any(|node| {
+        node.has_tag_name(("http://www.w3.org/2005/Atom", "link"))
+            && node.attribute("rel") == Some("self")
+            && node.attribute("href")
+                == Some(
+                    format!("http://127.0.0.1:{port}/opds/search/title/Example%20Book/1?x=1&y=2")
+                        .as_str(),
+                )
+    }));
+    assert!(feed.root_element().children().any(|node| {
+        node.has_tag_name(("http://www.w3.org/2005/Atom", "link"))
+            && node.attribute("rel") == Some("prev")
+            && node.attribute("href") == Some("/opds/search/title/Example%20Book/0?x=1&y=2")
+    }));
+    let (status, headers, body) = request(server.port, "GET", "/opds/search/title/Example/0");
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("kind=acquisition"));
     let body = String::from_utf8(body).unwrap();
     let catalog = roxmltree::Document::parse(&body).unwrap();
     for (download, expected, has_cover) in [
+        ("/book/books%2Ezip/book%20%231%2Efb2", fb2.as_slice(), false),
         (
-            "/porcula/book/books%2Ezip/book%20%231%2Efb2",
-            fb2.as_slice(),
-            false,
-        ),
-        (
-            "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
+            "/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
             fb2_cover.as_bytes(),
             true,
         ),
@@ -280,12 +343,7 @@ fn http_catalog_remains_compatible() {
         }
         if !has_cover {
             assert_eq!(
-                request(
-                    server.port,
-                    "GET",
-                    "/porcula/cover/books%2Ezip/book%20%231%2Efb2"
-                )
-                .0,
+                request(server.port, "GET", "/cover/books%2Ezip/book%20%231%2Efb2").0,
                 404
             );
             let (status, _, body) = request(server.port, "GET", &format!("{download}/cover"));
@@ -294,33 +352,126 @@ fn http_catalog_remains_compatible() {
         }
     }
     assert_eq!(
-        request(server.port, "GET", "/porcula/cover/missing.zip/missing.fb2").0,
+        request(server.port, "GET", "/cover/missing.zip/missing.fb2").0,
         404
     );
     assert_eq!(
-        request(server.port, "GET", "/porcula/cover/books%2Ezip/folder").0,
+        request(server.port, "GET", "/cover/books%2Ezip/folder").0,
         404
     );
     let (status, _, body) = request(
         server.port,
         "GET",
-        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
+        "/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
     );
     assert_eq!(status, 200);
     assert_eq!(body, fb2_cover.as_bytes());
     let (status, _, body) = request(
         server.port,
         "GET",
-        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2/render",
+        "/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2/render",
     );
     assert_eq!(status, 200);
-    assert!(String::from_utf8(body).unwrap().contains("Example text"));
-    let (status, _, body) = request(server.port, "GET", "/porcula/index/state");
+    let rendered = String::from_utf8(body).unwrap();
+    assert!(rendered.contains("Example text"));
+    assert!(rendered.contains("src=\"/render.js\""));
+    for path in [
+        "/render.css",
+        "/render.js",
+        "/common.js",
+        "/jquery-3.8.0.min.js",
+    ] {
+        assert_eq!(request(server.port, "GET", path).0, 200, "{path}");
+    }
+    let (status, _, body) = request(server.port, "GET", "/index/state");
     assert_eq!(status, 200);
     assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
-    assert_eq!(request(server.port, "GET", "/porcula/index/start").0, 404);
-    assert_eq!(request(server.port, "POST", "/porcula/about").0, 404);
-    assert_eq!(request(server.port, "GET", "/porcula/%61bout").0, 404);
-    assert_eq!(request(server.port, "GET", "/porcula//about").0, 404);
-    assert_eq!(request(server.port, "GET", "/porcula/not-found").0, 404);
+    assert_eq!(request(server.port, "GET", "/index/start").0, 404);
+    let (status, headers, body) = request(server.port, "GET", "/indexupdate/status");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("no-cache"));
+    let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(state["running"], false);
+    assert!(state["pid"].is_null());
+    assert!(state["exit_code"].is_null());
+    assert_eq!(state["log"], serde_json::json!([]));
+
+    let log_path = index.join("index.log");
+    std::fs::write(&log_path, "one\ntwo").unwrap();
+    let (_, _, body) = request(server.port, "GET", "/indexupdate/status");
+    let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(state["log"], serde_json::json!(["one", "two"]));
+    for ending in ["", "\n"] {
+        let log = (0..15)
+            .map(|n| format!("строка {n}: {}", "x".repeat(400)))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + ending;
+        std::fs::write(&log_path, log).unwrap();
+        let (status, _, body) = request(server.port, "GET", "/indexupdate/status");
+        assert_eq!(status, 200);
+        let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let expected = (5..15)
+            .map(|n| format!("строка {n}: {}", "x".repeat(400)))
+            .collect::<Vec<_>>();
+        assert_eq!(state["log"], serde_json::json!(expected));
+    }
+
+    let new_book = String::from_utf8(fb2.to_vec())
+        .unwrap()
+        .replace("Example Book", "UniqueNewTitle");
+    let archive = std::fs::File::create(active_books.join("new.zip")).unwrap();
+    let mut zip = zip::ZipWriter::new(archive);
+    zip.start_file("new.fb2", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(new_book.as_bytes()).unwrap();
+    zip.finish().unwrap();
+
+    assert_eq!(request(server.port, "GET", "/indexupdate/start").0, 404);
+    assert_eq!(request(server.port, "POST", "/indexupdate/status").0, 404);
+    let (status, _, body) = request(server.port, "POST", "/indexupdate/start");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let mut final_state = None;
+    for _ in 0..600 {
+        let (status, _, body) = request(server.port, "GET", "/indexupdate/status");
+        assert_eq!(status, 200);
+        let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if state["running"] == false {
+            final_state = Some(state);
+            break;
+        }
+        assert!(state["pid"].is_u64());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let state = final_state.expect("index update did not finish");
+    assert!(state["pid"].is_null());
+    assert_eq!(
+        state["exit_code"],
+        0,
+        "{}",
+        std::fs::read_to_string(index.join("index.log")).unwrap()
+    );
+    let log = std::fs::read_to_string(&log_path).unwrap();
+    let expected = log.lines().rev().take(10).collect::<Vec<_>>();
+    assert_eq!(
+        state["log"],
+        serde_json::json!(expected.into_iter().rev().collect::<Vec<_>>())
+    );
+    let output = Command::new(binary)
+        .args([
+            "--books-dir",
+            active_books.to_str().unwrap(),
+            "--index-dir",
+            index.to_str().unwrap(),
+            "query",
+            "UniqueNewTitle",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("UniqueNewTitle"));
+    assert_eq!(request(server.port, "POST", "/about").0, 404);
+    assert_eq!(request(server.port, "GET", "/%61bout").0, 404);
+    assert_eq!(request(server.port, "GET", "//about").0, 404);
+    assert_eq!(request(server.port, "GET", "/not-found").0, 404);
 }

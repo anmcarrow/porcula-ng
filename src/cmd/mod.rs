@@ -28,7 +28,6 @@ pub const CANCEL_LISTEN_ADDR: &str = "127.0.0.1:13086"; // internal UDP address,
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083"; // public TCP address
 pub const DEFAULT_QUERY_LIMIT: usize = 20;
 pub const DEFAULT_LANGUAGE: &str = "ru";
-pub const DEFAULT_BASE_URL: &str = "/porcula";
 pub const DEFAULT_ASSETS_DIR: &str = "static";
 pub const GENRE_MAP_FILENAME: &str = "genre-map.txt";
 const APP_VERSION: &str = env!("PORCULA_VERSION");

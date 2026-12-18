@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="site.css" />
 </head>
 <body>
-    <h1>Список авторов <a href="home.html">назад</a></h1>
+    <h1>Список авторов <a href="/">назад</a></h1>
     <input id="for_last_query" type="checkbox" class="hidden">только для ранее найденных книг <span id="query" class="query"></span><br>
     <div id="letters"></div>
     Фильтр <input type="text" id="substr" value="">
@@ -91,7 +91,7 @@
                     var pct = Math.trunc((1 * v) / max * 100 / 5) * 5;
                     if (pct > 100) pct = 100;
                     var cls = 'bk' + pct;
-                    var url = 'home.html?query='+encodeURIComponent('facet:"' + path + '" ' + query);
+                    var url = '/?query='+encodeURIComponent('facet:"' + path + '" ' + query);
                     html += '<tr class="row"><td class="author gauge g'+pct+'"><a class="tdlink" href="'+url+'">'+esc(n)+'</a></td><td class="right">'+v+'</td></tr>';
                 }
                 $("#list tbody").html(html);

@@ -46,10 +46,10 @@ static ASSETS: Lazy<HashMap<&'static str, Asset>> = Lazy::new(|| {
         },
     );
     m.insert(
-        "home.html",
+        "indexupdate.html",
         Asset {
             content_type: "text/html; charset=utf8",
-            content: include_bytes!("../static/home.html"),
+            content: include_bytes!("../static/indexupdate.html"),
         },
     );
     m.insert(

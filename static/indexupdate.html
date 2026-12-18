@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Индексация книг</title>
+    <style>
+        * {
+            -moz-box-sizing: border-box;
+            -webkit-box-sizing: border-box;
+            box-sizing: border-box;
+        }
+        body {
+            margin: auto;
+            padding: 5px 5px 20px 5px;
+            font: 12pt Arial;
+            color: #222;
+            background-color: #fefefe;
+        }
+        #page { width:3em; }
+        #page_size { width:3em; }
+        #log_content { font:8pt monospace; border:1px inset; }
+        .process key { display:table-cell; width:6em; height:3ex; text-align:right; padding-right:1ex; }
+        .process val { display:table-cell; width:4em; height:3ex; border:2px solid #888; }
+    </style>
+</head>
+<body>
+    <div id="ctl">
+        <input id="start" type="button" value="Запустить индексацию"/>
+        <input id="stop" type="button" value="Прервать" disabled/>
+    </div>
+    <div id="msg"> </div>
+    <div id="log">
+        <h2>Журнал</h2>
+        <div id="log_nav">
+            <label>страница:<input id="page" type="number" maxlength="5" value="-1"/></label>
+            <label>строк:<input id="page_size" type="number" maxlength="5" min="10" step="10" value="30"/></label>
+            <label>следовать<input id="follow" type="checkbox" checked></label>
+            <input id="refresh" type="button" value="обновить"/></label>
+        </div>
+        <pre id="log_content"></pre>
+        <div class="process">
+            <key>Process ID</key><val id="pid">1</val>
+            <key>Exit code</key><val id="exit_code"></val>
+        </div>
+    </div>
+</body>
+</html>
+<script>
+    const FOLLOW_INTERVAL = 5*1000;
+    const STOP_TIMEOUT = 3*1000;
+    const $ = s => document.querySelector(s);
+    let $msg = $("#msg");
+    let $page = $("#page");
+    let $page_size = $("#page_size");
+    let $follow = $("#follow");
+    let $log_content = $("#log_content");
+    let $start = $("#start");
+    let $stop = $("#stop");
+
+    document.addEventListener('error', e => $msg.textContent = e );
+
+    $("#refresh").onclick = read_log;
+    $start.onclick = e => {
+        $start.disabled = true;
+        $follow.checked = true;
+        $page.valueAsNumber = -1;
+        setTimeout(follow, FOLLOW_INTERVAL);
+        fetch_state("index/start",{method:"POST"});
+    };
+    $stop.onclick = e => {
+        $start.disabled = true;
+        $stop.disabled = true;
+        setTimeout(after_stop, STOP_TIMEOUT);
+        fetch_state("index/stop",{method:"POST"});
+    };
+
+    function read_log() {
+        let page = $page.valueAsNumber;
+        let page_size = $page_size.valueAsNumber;
+        fetch(`index/log?page=${page}&page_size=${page_size}`)
+            .then(res=>{
+                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
+                return res.text();
+            }).then(res=>{
+                $log_content.textContent = res;
+            });
+        fetch_state("index/state");
+    }
+
+    function fetch_state(url, opts) {
+        fetch(url,opts)
+            .then(res=>{
+                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
+                return res.json();
+            }).then(res=>{
+                $("#pid").textContent = res.id;
+                $("#exit_code").textContent = res.code;
+                let running = res.id!=null;
+                $start.disabled = running;
+                $stop.disabled = !running;
+                if (!running && $follow.checked) {
+                    $follow.checked = false;
+                }
+            });
+    }
+
+    function after_stop() {
+        read_log();
+        $follow.checked = false;
+    }
+
+    function follow() {
+        if ($follow.checked) {
+            read_log();
+            setTimeout(follow, FOLLOW_INTERVAL);
+        }
+    }
+
+    $follow.onchange = e => {
+        if ($follow.checked) {
+            $page.valueAsNumber = -1;
+            setTimeout(follow, FOLLOW_INTERVAL);
+        }
+    };
+    read_log();
+
+</script>
