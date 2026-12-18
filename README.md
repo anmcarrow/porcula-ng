@@ -7,7 +7,7 @@
 
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
 (FB2) files stored in ZIP archives. It provides full-text search, an OPDS API, a minimal web interface and in-browser 
-book viewer. It created and developing as a small and fast alternative for a more complex and reqsource-consuming 
+book viewer. It created and developing as a small and fast alternative for a more complex and resource-consuming 
 "home e-library" selfhosted services.
 
 Porcula-NG is an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
@@ -107,6 +107,8 @@ information and may not work well on every device.
 
 The OPDS implementation includes compatibility checks for OPDS 1.2; this is
 not a claim of complete compatibility with every OPDS client or version.
+Indexed cover images and thumbnails are available in OPDS clients, including
+KOReader. Covers are unavailable when indexing was performed with `--cover=off`.
 
 For all options:
 
@@ -188,13 +190,14 @@ can make a lot of noise on your disk.
 
 ## Changelog
 
-### 0.7.3 (upcoming)
+### 0.7.3
 
 - Replaced Rouille with Axum and removed `chrono` and `atom_syndication`.
 - Fixed links to books in nested ZIP directories in OPDS and the web interface.
+- Added indexed OPDS cover images and thumbnails for clients such as KOReader.
 - Added RustSec auditing and expanded HTTP and OPDS compatibility tests.
 
-### 0.7.2 (upcoming)
+### 0.7.2
 
 - Updated dependencies and hardened the container: it runs without root, and
   certificates and keys are excluded from the build context.
