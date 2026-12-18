@@ -1,166 +1,197 @@
-# porcula-rs
+# porcula-ng
 
-## Что это?
+[![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
+[![Security scanning: not configured](https://img.shields.io/badge/security%20scanning-not%20configured-lightgrey)](#security)
+[![Container: GHCR](https://img.shields.io/badge/container-GHCR-blue?logo=docker)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Это поиск по локальной коллекции книжек в формате FictionBook2 (например архивы librusec,flibusta)
+porcula-ng is a Rust application for searching a local collection of FictionBook
+(FB2) books stored in ZIP archives. It provides full-text search, an OPDS
+catalog, a web interface and an in-browser book viewer. It is a fork of
+[porcula-rs](https://github.com/porcula/porcula-rs).
 
-В некотором смысле урезанный аналог MyHomeLib/Calibre/Simple OPDS.
+This version is regularly updated and tested on Linux and macOS. The current
+GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
-Реализация на Rust
+## Features
 
-## Цели
-  * индексация FB2-книг внутри zip-файлов
-  * полнотекстовый поиск по названию/автору/аннотации/тексту книги
-  * выдача каталога в формате OPDS
-  * примитивный веб-интерфейс, цель - работа на электронной читалке типа Onyx/PocketBook и ПК
-  * просмотр книги в браузере как HTML
-  * отсутствие runtime-зависимостей
+- Index FB2 books in ZIP archives, including titles, authors, annotations and
+  book text.
+- Search using a partially Lucene-compatible syntax, with optional stemming.
+- Browse authors and genres through the web UI or an OPDS client.
+- Read indexed books in the browser or download them to another application.
+- Run locally as a native executable or in a container.
 
+See [TODO.md](TODO.md) for planned improvements.
 
-## Требования
-  * ОС поддерживаемая Rust (Linux,Windows,MacOS,...)
-  * для большой библиотеки **требуется 64-битная ОС**
-  * место под базу - примерно 1/6 от объёма исходных файлов
-  * для индексации желательно мощное железо (от 4 ядер, 16 ГБ памяти, SSD)
-  * поиск в веб-приложении требует гораздо меньше ресурсов
+## Requirements
 
-## Сборка
+- A Rust toolchain supporting edition 2024 to build from source.
+- A 64-bit OS is required for large libraries. Other Rust-supported platforms
+  may work, but are not covered by the current Linux CI.
+- Disk space for the index: roughly one sixth of the source collection, though
+  this varies considerably with index settings.
+- For large collections, indexing benefits from at least four CPU cores, 16 GB
+  of RAM and an SSD. Serving searches requires fewer resources.
+
+## Build
+
+```sh
+cargo build --release --locked
 ```
-cargo build --release
+
+The executable is `target/release/porcula`. Release builds are recommended:
+debug builds can be substantially slower. Building on Windows requires
+MinGW64.
+
+## Index a library
+
+Point Porcula at a directory containing ZIP archives:
+
+```sh
+porcula --books-dir /path/to/books index
 ```
-В режиме debug скорость приложения на порядок ниже!
 
-Для сборки на Windows требуется MinGW64
+By default, the index includes Russian-language books and their full text.
+Indexing a large collection can take hours. The index is stored in `./index`
+unless `--index-dir` is specified.
 
-## Версионирование
+Examples:
 
-Базовая версия приложения задаётся в `Cargo.toml` и следует
-[Semantic Versioning 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH`.
-При выпуске несовместимых изменений увеличивается `MAJOR`, при добавлении
-совместимой функциональности — `MINOR`, при совместимых исправлениях — `PATCH`.
-До версии 1.0.0 публичный API может меняться; несовместимые изменения
-рекомендуется отражать увеличением `MINOR`. Версию и `Cargo.lock` обновляют
-перед релизом, которому присваивается Git-тег `vMAJOR.MINOR.PATCH`.
+```sh
+# Enable Russian stemming for full-text search.
+porcula --books-dir /path/to/books index --lang=ru --stemmer=ru --xbody=on
 
-Для dev-сборки установите `PORCULA_DEV_REVISION` в идентификатор сборки из
-ASCII-букв, цифр и дефисов. Например, версия `0.7.2` с ревизией `abc123`
-отображается как `0.7.2-dev.gabc123`. Без этой переменной используется
-базовая версия. GitHub Actions передаёт полный SHA коммита, а локальный Compose
-по умолчанию использует `local`. Для `PORCULA_DEV_REVISION` базовая версия в
-`Cargo.toml` должна быть без prerelease- и build-суффиксов.
+# Save time and disk space by omitting book text.
+porcula --books-dir /path/to/books index --body=off --xbody=off
 
-В Docker-образе версия записана в `/VERSIONS.md` и совпадает с выводом
-`porcula --version` и полем `version` в `/porcula/about`.
+# Also omit annotations and covers.
+porcula --books-dir /path/to/books index --body=off --xbody=off --annotation=off --cover=off
 
+# Include books in multiple languages, or use --lang=any.
+porcula --books-dir /path/to/books index --lang=ru,en
+```
 
-## Установка
+Indexing can be interrupted with Ctrl+C and resumed with `porcula index`.
+The same command adds new archives using the saved index settings. To change
+index settings, use `porcula index full` with the new options. **A full
+reindex clears the selected index**; check the index path before running it.
 
-В [релизе](https://github.com/porcula/porcula-rs/releases) просто запакованный исполняемый файл.
+## Run
 
-Установки не требуется - просто распаковать его куда-нибудь на локальный диск, где достаточно свободного места.
+After indexing, start the server:
 
-Никаких runtime-зависимостей кроме обычно имеющейся библиотеки msvcrt/libc нет, но пока проверено только на Win 10 и Ubuntu 18/20.
+```sh
+porcula
+```
 
+Open [http://127.0.0.1:8083/porcula/home.html](http://127.0.0.1:8083/porcula/home.html).
+For OPDS clients, use `http://127.0.0.1:8083/porcula/opds`, replacing the
+address as appropriate when accessing the server through a proxy.
 
-## Индексация
+To listen on another address:
 
-Для начала надо проиндексировать коллекцию книг.
+```sh
+porcula server --listen=0.0.0.0:5678
+```
 
-По умолчанию индексируются только книги на русском, а в индекс включается не только название/автор/аннотация, но и ВЕСЬ текст книги.
+Read [Security](#security) before exposing the service to other devices.
 
-Приложение консольное, нужно задать параметры индексации:
+The web UI supports title and text search, author and genre browsing, and
+reading books in a new browser tab. Click a book title and then its cover to
+download the FB2 file. Substring, regular-expression and fuzzy searches are
+available but can be slow. The current narrow-screen layout hides some
+information and may not work well on every device.
 
-* как минимум надо задать путь к книгам:
+The OPDS implementation includes compatibility checks for OPDS 1.2; this is
+not a claim of complete compatibility with every OPDS client or version.
 
-  `porcula --books-dir=путь index`
+For all options:
 
-  В таком режиме работает долго (3-6 часов) и индекс для _неназываемой_ раздачи получается 50 гигабайт.
-  Скорость индексации на Ryzen 1700 + 16GB RAM + NVMe SSD: примерно 70 ГБ в час.
+```sh
+porcula --help
+porcula index --help
+porcula server --help
+```
 
-* если нужен поиск слов во всех формах (без учёта склонения/спряжения):
+## Containers and local testing
 
-  `porcula --books-dir=путь index --lang=ru --stemmer=ru --xbody=on`
+The dev image is published at
+[`ghcr.io/anmcarrow/porcula-ng:dev`](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng).
+Each published dev build also has a `sha-<full commit SHA>` tag.
 
-* если надо быстрее или места мало:
+The included Compose configuration is intended for local testing, not as a
+production deployment. It uses named volumes for test books and the index.
+Place test ZIP archives in `./testing_data/`, then run:
 
-  `porcula --books-dir=путь index --body=off --xbody=off`
+```sh
+docker compose build app
+docker compose create test-data-loader
+docker compose cp testing_data/. test-data-loader:/books
+docker compose run --rm --no-deps test-data-loader
+docker compose rm -f test-data-loader
+docker compose run --rm indexer
+docker compose up -d app
+```
 
-  В таком режиме индексация идёт пару часов, размер индекса - около 2 гигабайт.
+The service is published on `127.0.0.1:8083` by default; set `PORCULA_PORT` to
+change the host port. Copying archives into the volume does not remove files
+that were previously loaded. The indexer runs a full reindex and clears the
+selected Compose project's index volume: use a separate Compose project for
+testing and do not point it at a real index.
 
+For local Podman testing, `./scripts/test-podman.sh` automates the build, data
+loading, indexing and startup. It removes containers and volumes belonging to
+the `porcula-podman-test` project on each run. Use `--stop` to stop the service
+without deleting its volumes, or `--clean` to remove that test project's
+resources.
 
-* ещё быстрее если отключить извлечение обложек и аннотаций:
+## Security
 
-  `porcula --books-dir=путь index --body=off --xbody=off --annotation=off --cover=off`
+Porcula does not provide application-level authentication, authorization or
+TLS. Keep the backend inaccessible to untrusted networks and put an external
+reverse proxy in front of it for authentication, authorization and HTTPS.
+Protect all routes, including operational endpoints, not just the web UI.
+Treat imported archives and books as untrusted input.
 
-  Размер такого индекса - менее 200 мегабайт.
+The dev workflow runs formatting, Rust tests and Clippy before building and
+publishing the container image. It does **not** currently run an automated
+security scan; the badge above reflects that absence rather than a passing
+security check.
 
+## Versioning
 
-* если нужны книги на нескольких языках:
+The base version in `Cargo.toml` follows [Semantic Versioning 2.0.0](https://semver.org/).
+Before `1.0.0`, breaking changes are reflected in the minor version. Release
+versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
-  `porcula --books-dir=путь index --lang=ru,en`
+Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
+and hyphens to build a prerelease, for example `0.7.2-dev.gabc123`. The base
+version must not itself contain a prerelease or build suffix. GitHub Actions
+uses the full commit SHA; local Compose defaults to `local`. Without this
+variable, the base version is used.
 
+In the container, `/VERSIONS.md` records the same application version reported
+by `porcula --version` and `/porcula/about`. See [CHANGELOG.md](CHANGELOG.md)
+for release notes.
 
-Индексацию можно в любой момент прервать (Ctrl+C), а потом возобновить командой
+## License and name
 
-`porcula index`
+Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
+[pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a small application that
+can make a lot of noise on your disk.
 
-При этом используются предыдущие настройки индекса.
-Добавление нового архива с книгами делается этой же командой.
+## Changelog
 
-Если надо поменять настройки индекса, то придётся удалить подкаталог 'index' и проиндексировать командой:
+### 0.7.2 (upcoming)
 
-`porcula index full ...новые настройки...`
+- Updated dependencies and hardened the container: it runs without root, and
+  certificates and keys are excluded from the build context.
+- Improved OPDS 1.2 compatibility, including feed media types, entry metadata
+  and search discovery, with additional compatibility tests.
+- Added Docker and Compose support, a local Podman test script, and GitHub
+  Actions checks and dev-image publication to GHCR.
+- Added Semantic Versioning, revision-specific dev versions and `/VERSIONS.md`
+  in container images.
 
-
-
-## Работа
-
-После индексации (или в другом окне) надо запустить приложение без параметров - заработает локальный веб-сервер.
-
-По адресу [http://127.0.0.1:8083/porcula/home.html](http://127.0.0.1:8083/porcula/home.html) будет страница "Книги".
-
-Для доступа с других устройств нужно указать внешний IP-адрес или все доступные адреса:
-
-`porcula server --listen=0.0.0.0:5678`
-
-Ограничение доступа, шифрование трафика, логирование запросов в приложении не предусмотрены.
-Если это необходимо, то надо поднять полноценный веб-сервер (nginx,apache) и настроить http reverse proxy для приложения.
-
-
-## Пользовательский интерфейс 
-Web UI примитивный: есть страница поиска книг, каталог жанров, каталог авторов (только фамилии).
-
-Синтаксис поиска частично совпадает с синтаксисом [Lucene](https://lucene.apache.org/core/2_9_4/queryparsersyntax.html), краткая подсказка - по кнопке "?".
-
-Есть поиск по подстроке, по регулярному выражению и нечёткий поиск (с различием не более одного символа), но все они работают медленно.
- 
-По кнопке "Читать" запускается **встроенный** просмотр книги в новой вкладке браузера.
-
-Чтобы открыть FB2 сторонним приложением надо нажать на название книги и ткнуть на картинку-обложку.
-
-Если размер экрана по горизонтали менее 1200 пикселей включается "мобильный" режим: часть информации скрыта.
-Но пока с совместимостью на разных устройствах беда.
-
-## OPDS
-Кроме веб-интерфейса, для поиска книг можно использовать мобильное приложение, которое умеет работать по протоколу OPDS.
-
-Пока проверено только на FBReader под Android.
-
-Каталог нужно добавить вручную, указав URL `http://сервер:порт/porcula/opds`
-
-
-
-## Другие настройки
-
-Кроме настроек индекса есть ещё несколько параметров командной строки, которые влияют на скорость индексации и потребление ресурсов.
-Эти параметры в индексе не сохраняются.
-
-`porcula --help`
-
-`porcula index --help`
-
-`porcula server --help`
-
-
-## Откуда есть пошло имя porcula
-[wiki:Карликовая свинья](https://ru.wikipedia.org/wiki/%D0%9A%D0%B0%D1%80%D0%BB%D0%B8%D0%BA%D0%BE%D0%B2%D0%B0%D1%8F_%D1%81%D0%B2%D0%B8%D0%BD%D1%8C%D1%8F) - то есть это мелкое приложение, активно хрюкающее жёстким диском :-)
+See [CHANGELOG.md](CHANGELOG.md) for the full release notes.
