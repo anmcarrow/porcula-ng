@@ -61,6 +61,7 @@ struct Fields {
 pub struct BookMeta {
     pub zipfile: String,
     pub filename: String,
+    pub has_cover: bool,
     pub length: u64,
     pub title: String,
     pub lang: String,
@@ -761,6 +762,7 @@ impl BookReader {
             matches.push(BookMeta {
                 zipfile,
                 filename,
+                has_cover: first_str(&doc, self.fields.cover_image).is_some_and(|s| !s.is_empty()),
                 length: first_u64_value(&doc, self.fields.length),
                 title: first_string(&doc, self.fields.title).unwrap_or_default(),
                 lang: first_string(&doc, self.fields.lang).unwrap_or_default(),
@@ -775,6 +777,40 @@ impl BookReader {
             });
         }
         Ok(matches)
+    }
+
+    pub fn get_cover(&self, zipfile: &str, filename: &str) -> Result<Option<String>> {
+        self.check_for_commit()?;
+        let searcher = self.reader.searcher();
+        let facet = file_facet(zipfile, filename);
+        let query = TermQuery::new(
+            Term::from_facet(self.fields.facet, &facet),
+            IndexRecordOption::Basic,
+        );
+        let mut offset = 0;
+        loop {
+            let results = searcher.search(
+                &query,
+                &TopDocs::with_limit(32).and_offset(offset).order_by_score(),
+            )?;
+            if results.is_empty() {
+                return Ok(None);
+            }
+            for (_, address) in &results {
+                let doc: TantivyDocument = searcher.doc(*address)?;
+                if doc
+                    .get_all(self.fields.facet)
+                    .filter_map(|value| value.as_facet())
+                    .any(|value| value.as_bytes() == facet.encoded_str().as_bytes())
+                {
+                    return Ok(first_string(&doc, self.fields.cover_image));
+                }
+            }
+            if results.len() < 32 {
+                return Ok(None);
+            }
+            offset += results.len();
+        }
     }
 
     pub fn get_facet(&self, path: &str, params: &QueryParams) -> Result<HashMap<String, u64>> {

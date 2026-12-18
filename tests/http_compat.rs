@@ -4,6 +4,11 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
+
 struct TestServer {
     child: Child,
     dir: PathBuf,
@@ -64,6 +69,14 @@ fn http_catalog_remains_compatible() {
     let index = dir.join("index");
     std::fs::create_dir_all(&books).unwrap();
     let fb2 = br#"<?xml version="1.0" encoding="UTF-8"?><FictionBook><description><title-info><genre>sf</genre><author><first-name>Jane</first-name><last-name>Doe</last-name></author><book-title>Example Book</book-title><lang>en</lang></title-info></description><body><section><p>Example text</p></section></body></FictionBook>"#;
+    let mut image = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2)
+        .write_to(&mut image, image::ImageFormat::Png)
+        .unwrap();
+    let fb2_cover = format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?><FictionBook xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><genre>sf</genre><author><first-name>Jane</first-name><last-name>Doe</last-name></author><book-title>Example Book</book-title><lang>en</lang><coverpage><image l:href="#cover"></image></coverpage></title-info></description><body><section><p>Example text</p></section></body><binary id="cover" content-type="image/png">{}</binary></FictionBook>"##,
+        STANDARD.encode(image.into_inner())
+    );
     let archive = std::fs::File::create(books.join("books.zip")).unwrap();
     let mut zip = zip::ZipWriter::new(archive);
     zip.start_file(
@@ -71,7 +84,7 @@ fn http_catalog_remains_compatible() {
         zip::write::SimpleFileOptions::default(),
     )
     .unwrap();
-    zip.write_all(fb2).unwrap();
+    zip.write_all(fb2_cover.as_bytes()).unwrap();
     zip.start_file("book #1.fb2", zip::write::SimpleFileOptions::default())
         .unwrap();
     zip.write_all(fb2).unwrap();
@@ -157,13 +170,19 @@ fn http_catalog_remains_compatible() {
             .contains("cache-control: no-cache")
     );
     let search: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert!(search["matches"].as_array().unwrap().iter().any(|book| {
-        book["facet"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|facet| facet.as_str() == Some("/file/books.zip/folder/sub folder/book #1.fb2"))
-    }));
+    let indexed_book = search["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|book| {
+            book["facet"].as_array().unwrap().iter().any(|facet| {
+                facet.as_str() == Some("/file/books.zip/folder/sub folder/book #1.fb2")
+            })
+        })
+        .unwrap();
+    let indexed_cover = STANDARD_NO_PAD
+        .decode(indexed_book["cover_image"][0].as_str().unwrap())
+        .unwrap();
     assert_eq!(
         request(server.port, "GET", "/porcula/facet?path=%2Fauthor").0,
         200
@@ -198,9 +217,17 @@ fn http_catalog_remains_compatible() {
     assert!(headers.to_ascii_lowercase().contains("kind=acquisition"));
     let body = String::from_utf8(body).unwrap();
     let catalog = roxmltree::Document::parse(&body).unwrap();
-    for download in [
-        "/porcula/book/books%2Ezip/book%20%231%2Efb2",
-        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
+    for (download, expected, has_cover) in [
+        (
+            "/porcula/book/books%2Ezip/book%20%231%2Efb2",
+            fb2.as_slice(),
+            false,
+        ),
+        (
+            "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
+            fb2_cover.as_bytes(),
+            true,
+        ),
     ] {
         let book = catalog
             .descendants()
@@ -220,15 +247,67 @@ fn http_catalog_remains_compatible() {
         }));
         let (status, _, body) = request(server.port, "GET", download);
         assert_eq!(status, 200, "download URL: {download}");
-        assert_eq!(body, fb2);
+        assert_eq!(body, expected);
+
+        for rel in [
+            "http://opds-spec.org/image",
+            "http://opds-spec.org/image/thumbnail",
+        ] {
+            let link = book.children().find(|node| {
+                node.has_tag_name(("http://www.w3.org/2005/Atom", "link"))
+                    && node.attribute("rel") == Some(rel)
+            });
+            if has_cover {
+                let link = link.unwrap_or_else(|| panic!("missing OPDS {rel}"));
+                assert_eq!(link.attribute("type"), Some("image/jpeg"));
+                let (status, headers, body) =
+                    request(server.port, "GET", link.attribute("href").unwrap());
+                assert_eq!(status, 200);
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("content-type: image/jpeg")
+                );
+                assert_eq!(body, indexed_cover);
+                assert_eq!(
+                    image::guess_format(&body).unwrap(),
+                    image::ImageFormat::Jpeg
+                );
+                assert!(image::load_from_memory(&body).is_ok());
+            } else {
+                assert!(link.is_none());
+            }
+        }
+        if !has_cover {
+            assert_eq!(
+                request(
+                    server.port,
+                    "GET",
+                    "/porcula/cover/books%2Ezip/book%20%231%2Efb2"
+                )
+                .0,
+                404
+            );
+            let (status, _, body) = request(server.port, "GET", &format!("{download}/cover"));
+            assert_eq!(status, 200);
+            assert_eq!(body, expected);
+        }
     }
+    assert_eq!(
+        request(server.port, "GET", "/porcula/cover/missing.zip/missing.fb2").0,
+        404
+    );
+    assert_eq!(
+        request(server.port, "GET", "/porcula/cover/books%2Ezip/folder").0,
+        404
+    );
     let (status, _, body) = request(
         server.port,
         "GET",
         "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
     );
     assert_eq!(status, 200);
-    assert_eq!(body, fb2);
+    assert_eq!(body, fb2_cover.as_bytes());
     let (status, _, body) = request(
         server.port,
         "GET",

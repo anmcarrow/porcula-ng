@@ -1,6 +1,7 @@
 use super::http::{Request, Response};
 use super::opds::{self, Category, Entry, Link};
 use axum::{Router, body::Body, extract::State};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use log::{debug, info};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -168,6 +169,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
         ("GET", ["search"]) => handler_search(req, fts),
         ("GET", ["facet"]) => handler_facet(req, fts),
         ("GET", ["genre", "translation"]) => Response::json(&genres.translation),
+        ("GET", ["cover", zip, file]) => handler_cover(fts, &decode_part(zip), &decode_part(file)),
         ("GET", ["book", zip, file, "render"]) => {
             handler_render(req, fts, app, &decode_part(zip), &decode_part(file))
         }
@@ -408,6 +410,23 @@ fn handler_file(_req: &Request, app: &Application, zipfile: &str, filename: &str
                 .with_public_cache(CACHE_IMMUTABLE)
         }
         None => Response::empty_404(),
+    }
+}
+
+fn handler_cover(fts: &BookReader, zipfile: &str, filename: &str) -> Response {
+    match fts.get_cover(zipfile, filename) {
+        Ok(Some(cover)) => match STANDARD_NO_PAD.decode(cover) {
+            Ok(data) => Response::from_data("image/jpeg", data).with_public_cache(3600),
+            Err(error) => {
+                log::error!("Failed to decode indexed cover: {error}");
+                Response::text("Failed to read cover").with_status_code(500)
+            }
+        },
+        Ok(None) => Response::empty_404(),
+        Err(error) => {
+            log::error!("Failed to read indexed cover: {error}");
+            Response::text("Failed to read cover").with_status_code(500)
+        }
     }
 }
 
@@ -683,20 +702,31 @@ fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String,
         urlenc(&book.filename)
     );
     let cover_url = format!(
-        "/porcula/book/{}/{}/cover",
+        "/porcula/cover/{}/{}",
         urlenc(&book.zipfile),
         urlenc(&book.filename)
     );
     let abs_url = format!("{root_url}{rel_url}");
-    let links = vec![
+    let mut links = vec![
         Link::new(&abs_url, "alternate", None),
         Link::new(
             &rel_url,
             "http://opds-spec.org/acquisition/open-access",
             Some("application/fb2"),
         ),
-        Link::new(&cover_url, "http://opds-spec.org/image", Some("image/jpeg")),
     ];
+    if book.has_cover {
+        links.push(Link::new(
+            &cover_url,
+            "http://opds-spec.org/image",
+            Some("image/jpeg"),
+        ));
+        links.push(Link::new(
+            &cover_url,
+            "http://opds-spec.org/image/thumbnail",
+            Some("image/jpeg"),
+        ));
+    }
     let mut entry = Entry::new(
         format!("b:{}/{}", urlenc(&book.zipfile), urlenc(&book.filename)),
         book.title,
@@ -973,6 +1003,7 @@ mod opds_tests {
         let book = BookMeta {
             zipfile: "library archive.zip".into(),
             filename: "folder/book #1.fb2".into(),
+            has_cover: true,
             length: 42,
             title: "Test & <book> \"quoted\"".into(),
             lang: "en".into(),
