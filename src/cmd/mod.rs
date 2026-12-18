@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
 
 mod facet;
+mod http;
 mod index;
 mod query;
 mod server;

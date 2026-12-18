@@ -1,6 +1,3 @@
-#[macro_use]
-extern crate rouille;
-
 use log::{LevelFilter, debug, info};
 use std::collections::HashMap;
 use std::path::Path;

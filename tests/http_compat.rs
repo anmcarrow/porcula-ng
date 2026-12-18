@@ -1,0 +1,199 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+struct TestServer {
+    child: Child,
+    dir: PathBuf,
+    port: u16,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn request(port: u16, method: &str, path: &str) -> (u16, String, Vec<u8>) {
+    request_with_headers(port, method, path, "")
+}
+
+fn request_with_headers(
+    port: u16,
+    method: &str,
+    path: &str,
+    extra: &str,
+) -> (u16, String, Vec<u8>) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n{extra}\r\n"
+    )
+    .unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let headers = String::from_utf8(response[..split].to_vec()).unwrap();
+    let status = headers
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, headers, response[split + 4..].to_vec())
+}
+
+#[test]
+fn http_catalog_remains_compatible() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("porcula-http-{}-{unique}", std::process::id()));
+    let books = dir.join("books");
+    let index = dir.join("index");
+    std::fs::create_dir_all(&books).unwrap();
+    let fb2 = br#"<?xml version="1.0" encoding="UTF-8"?><FictionBook><description><title-info><genre>sf</genre><author><first-name>Jane</first-name><last-name>Doe</last-name></author><book-title>Example Book</book-title><lang>en</lang></title-info></description><body><section><p>Example text</p></section></body></FictionBook>"#;
+    let archive = std::fs::File::create(books.join("books.zip")).unwrap();
+    let mut zip = zip::ZipWriter::new(archive);
+    zip.start_file(
+        "folder/book #1.fb2",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(fb2).unwrap();
+    zip.finish().unwrap();
+
+    let binary = env!("CARGO_BIN_EXE_porcula");
+    let result = Command::new(binary)
+        .args([
+            "--books-dir",
+            books.to_str().unwrap(),
+            "--index-dir",
+            index.to_str().unwrap(),
+            "index",
+            "--lang=en",
+            "--stemmer=en",
+            "--index-threads=1",
+            "--memory-size=128",
+            "--batch-size=16",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let child = Command::new(binary)
+        .args([
+            "--books-dir",
+            books.to_str().unwrap(),
+            "--index-dir",
+            index.to_str().unwrap(),
+            "server",
+            "--listen",
+            &format!("127.0.0.1:{port}"),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let server = TestServer { child, dir, port };
+    for _ in 0..100 {
+        if TcpStream::connect(("127.0.0.1", server.port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let (status, headers, body) = request(server.port, "GET", "/porcula/home.html");
+    assert_eq!(status, 200);
+    assert!(!body.is_empty());
+    let etag = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("etag").then(|| value.trim())
+        })
+        .unwrap();
+    let (status, _, body) = request_with_headers(
+        server.port,
+        "GET",
+        "/porcula/home.html",
+        &format!("If-None-Match: {etag}\r\n"),
+    );
+    assert_eq!(status, 304);
+    assert!(body.is_empty());
+    let (status, _, body) = request(server.port, "GET", "/porcula/about");
+    assert_eq!(status, 200);
+    assert!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["version"].is_string());
+    assert_eq!(request(server.port, "GET", "/about").0, 200);
+    let (status, headers, body) = request(
+        server.port,
+        "GET",
+        "/porcula/search?query=Example&page_size=5",
+    );
+    assert_eq!(status, 200);
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("cache-control: no-cache")
+    );
+    assert!(String::from_utf8(body).unwrap().contains("Example Book"));
+    assert_eq!(
+        request(server.port, "GET", "/porcula/facet?path=%2Fauthor").0,
+        200
+    );
+    let (status, headers, _) = request(server.port, "GET", "/porcula/opensearch");
+    assert_eq!(status, 200);
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("application/opensearchdescription+xml")
+    );
+    let (status, headers, body) = request(server.port, "GET", "/porcula/opds");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("kind=navigation"));
+    assert!(String::from_utf8(body).unwrap().contains("<feed"));
+    let (status, headers, body) =
+        request(server.port, "GET", "/porcula/opds/search/title/Example/0");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("kind=acquisition"));
+    assert!(String::from_utf8(body).unwrap().contains("Example Book"));
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/porcula/book/books%2Ezip/folder%2Fbook%20%231%2Efb2",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body, fb2);
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/porcula/book/books%2Ezip/folder%2Fbook%20%231%2Efb2/render",
+    );
+    assert_eq!(status, 200);
+    assert!(String::from_utf8(body).unwrap().contains("Example text"));
+    let (status, _, body) = request(server.port, "GET", "/porcula/index/state");
+    assert_eq!(status, 200);
+    assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
+    assert_eq!(request(server.port, "GET", "/porcula/index/start").0, 404);
+    assert_eq!(request(server.port, "POST", "/porcula/about").0, 404);
+    assert_eq!(request(server.port, "GET", "/porcula/%61bout").0, 404);
+    assert_eq!(request(server.port, "GET", "/porcula//about").0, 404);
+    assert_eq!(request(server.port, "GET", "/porcula/not-found").0, 404);
+}

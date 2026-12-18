@@ -1,10 +1,11 @@
+use super::http::{Request, Response};
 use atom_syndication::{
     Category, ContentBuilder, Entry, EntryBuilder, FeedBuilder, LinkBuilder, Person,
     extension::{Extension, ExtensionMap},
 };
+use axum::{Router, body::Body, extract::State};
 use log::{debug, info};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use rouille::{Request, Response};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
@@ -25,6 +26,13 @@ const CACHE_STATIC_ASSET: u64 = 86_400;
 const OPDS_PAGE_ENTRIES: usize = 20;
 
 type IndexerProcess = Arc<Mutex<Option<Child>>>;
+
+struct ServerState {
+    app: Application,
+    fts: BookReader,
+    genre_map: GenreMap,
+    indexer_process: IndexerProcess,
+}
 
 #[derive(Serialize, Default)]
 struct ProcessState {
@@ -67,76 +75,178 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         Ok(x) => x,
         Err(e) => return ProcessResult::ConfigError(e),
     };
-    let indexer_process: IndexerProcess = Arc::new(Mutex::new(None));
-
-    #[allow(clippy::cognitive_complexity, clippy::manual_strip)]
-    rouille::start_server(&args.listen, move |req| {
-        debug!("req {}", req.raw_url());
-        let mut req = req;
-        let req_no_prefix;
-
-        // map: /home.html -> home.html -> ./static/home.html
-        // map: /porcula/home.html -> home.html -> ./static/home.html
-        if let Some(r) = req.remove_prefix(DEFAULT_BASE_URL) {
-            req_no_prefix = r;
-            req = &req_no_prefix;
-        }
-        let res = rouille::match_assets(req, DEFAULT_ASSETS_DIR);
-        if res.is_success() {
-            return res;
-        }
-        // match included asset
-        let url = &req.url();
-        let mut maybe_file = url.split('/').skip(1); //skip root /
-        if let Some(filename) = maybe_file.next()
-            && let Some(asset) = assets::get(filename)
-        {
-            let res = Response::from_data(asset.content_type, asset.content)
-                .with_public_cache(CACHE_STATIC_ASSET);
-            return res;
-        }
-
-        router!(req,
-            (GET) (/about) => { Response::json::<AppInfo>(&APP_INFO) },
-            (GET) (/index/info) => { handler_index_info(req, &app, &fts) },
-            (GET) (/search) => { handler_search(req, &fts) },
-            (GET) (/facet) => { handler_facet(req, &fts) },
-            (GET) (/genre/translation) => { Response::json(&genre_map.translation) },
-            (GET) (/book/{zipfile: String}/{filename: String}/render) => { handler_render(req, &fts, &app, &zipfile, &filename) },
-            (GET) (/book/{zipfile: String}/{filename: String}) => { handler_file(req, &app, &zipfile, &filename) },
-            (GET) (/book/{zipfile: String}/{filename: String}/{_saveas: String}) => { handler_file(req, &app, &zipfile, &filename) },
-            (GET) (/opensearch) => { handler_opensearch_xml(req) },
-            (GET) (/file_list) => { handler_file_list(req, &fts) },
-            (GET) (/opds) => { opds_root(req, &fts) },
-            (GET) (/opds/search/{query: String}) => { opds_search_where(req, &query) },
-            (GET) (/opds/search/{query: String}/) => { opds_search_where(req, &query) },
-            (GET) (/opds/search/{field: String}/{query: String}/{page: usize}) => {
-                let query = format!("{field}:{query}");
-                let order = match field.as_str() {
-                    "sequence" => "sequence",
-                    _ => "default"
-                };
-                opds_search_books(req, &query, order, page, &genre_map.translation, &fts)
-            },
-            (GET) (/opds/author) => { opds_facet(req, "author", None, "Авторы", None, &fts) },
-            (GET) (/opds/author/{prefix: String}) => { opds_facet(req, "author", Some(&prefix), "Авторы", None, &fts) },
-            (GET) (/opds/author/{prefix: String}/{name: String}/{page: usize}) => {
-                let query = format!("facet:/author/{prefix}/{name}");
-                opds_search_books(req, &query, "title", page, &genre_map.translation, &fts)
-            },
-            (GET) (/opds/genre) => { opds_facet(req, "genre", None, "Жанры", Some(&genre_map.translation), &fts) },
-            (GET) (/opds/genre/{prefix: String}) => { opds_facet(req, "genre", Some(&prefix), "Жанры", Some(&genre_map.translation), &fts) },
-            (GET) (/opds/genre/{cat: String}/{code: String}/{page: usize}) => {
-                let query = format!("facet:/genre/{cat}/{code}");
-                opds_search_books(req, &query, "title", page, &genre_map.translation, &fts)
-            },
-            (GET) (/index/log) => { get_index_log(req,&app) },
-            (GET) (/index/state) => { get_indexer_state(req, &indexer_process) },
-            (POST) (/index/start) => { index_start(req,&app, &indexer_process) },
-            (POST) (/index/stop) => { index_stop(req, &indexer_process) },
-            _ =>  Response::empty_404() ,
-        )
+    let state = Arc::new(ServerState {
+        app,
+        fts,
+        genre_map,
+        indexer_process: Arc::new(Mutex::new(None)),
     });
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return ProcessResult::ConfigError(error.to_string()),
+    };
+    match runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(&args.listen).await?;
+        axum::serve(
+            listener,
+            Router::new().fallback(serve_request).with_state(state),
+        )
+        .await
+    }) {
+        Ok(()) => ProcessResult::Ok,
+        Err(error) => ProcessResult::ConfigError(error.to_string()),
+    }
+}
+
+async fn serve_request(
+    State(state): State<Arc<ServerState>>,
+    request: axum::http::Request<Body>,
+) -> axum::response::Response {
+    let (parts, _) = request.into_parts();
+    let req = Request::new(parts.method, parts.uri, parts.headers);
+    match tokio::task::spawn_blocking(move || dispatch(&req, &state)).await {
+        Ok(response) => response.into_axum(),
+        Err(error) => Response::text(error.to_string())
+            .with_status_code(500)
+            .into_axum(),
+    }
+}
+
+fn dispatch(request: &Request, state: &ServerState) -> Response {
+    debug!("req {}", request.raw_url());
+    let stripped = request.remove_prefix(DEFAULT_BASE_URL);
+    let req = stripped.as_ref().unwrap_or(request);
+    let path = req.url();
+    {
+        let relative = path.trim_start_matches('/');
+        if Path::new(relative)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            let root = Path::new(DEFAULT_ASSETS_DIR);
+            let file = root.join(relative);
+            if let (Ok(root), Ok(resolved)) = (root.canonicalize(), file.canonicalize())
+                && resolved.starts_with(root)
+                && let Ok(data) = std::fs::read(&resolved)
+            {
+                let guessed = mime_guess::from_path(&resolved).first_or_octet_stream();
+                let mime = match resolved.extension().and_then(|ext| ext.to_str()) {
+                    Some("html" | "htm") => "text/html; charset=utf8",
+                    Some("css") => "text/css; charset=utf8",
+                    Some("txt") => "text/plain; charset=utf8",
+                    _ => guessed.as_ref(),
+                };
+                let etag = resolved
+                    .metadata()
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|modified| (modified.as_secs() ^ 0xd3f4_0305_c9f8_e911_u64).to_string());
+                let mut response = Response::from_data(mime, data).with_public_cache(3600);
+                if let Some(etag) = etag {
+                    if req.header("If-None-Match") == Some(etag.as_str()) {
+                        response.status = 304;
+                        response.data.clear();
+                    }
+                    response.headers.push(("etag".into(), etag));
+                }
+                return response;
+            }
+        }
+        if let Some(asset) = path.split('/').nth(1).and_then(assets::get) {
+            return Response::from_data(asset.content_type, asset.content)
+                .with_public_cache(CACHE_STATIC_ASSET);
+        }
+    }
+    let Some(path) = req.raw_path().strip_prefix('/') else {
+        return Response::empty_404();
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    let app = &state.app;
+    let fts = &state.fts;
+    let genres = &state.genre_map;
+    match (req.method.as_str(), parts.as_slice()) {
+        ("GET", ["about"]) => Response::json(&APP_INFO),
+        ("GET", ["index", "info"]) => handler_index_info(req, app, fts),
+        ("GET", ["search"]) => handler_search(req, fts),
+        ("GET", ["facet"]) => handler_facet(req, fts),
+        ("GET", ["genre", "translation"]) => Response::json(&genres.translation),
+        ("GET", ["book", zip, file, "render"]) => {
+            handler_render(req, fts, app, &decode_part(zip), &decode_part(file))
+        }
+        ("GET", ["book", zip, file]) | ("GET", ["book", zip, file, _]) => {
+            handler_file(req, app, &decode_part(zip), &decode_part(file))
+        }
+        ("GET", ["opensearch"]) => handler_opensearch_xml(req),
+        ("GET", ["file_list"]) => handler_file_list(req, fts),
+        ("GET", ["opds"]) => opds_root(req, fts),
+        ("GET", ["opds", "search", query]) | ("GET", ["opds", "search", query, ""]) => {
+            opds_search_where(req, &decode_part(query))
+        }
+        ("GET", ["opds", "search", field, query, page]) => match decode_part(page).parse() {
+            Ok(page) => opds_search_books(
+                req,
+                &format!("{}:{}", decode_part(field), decode_part(query)),
+                if decode_part(field) == "sequence" {
+                    "sequence"
+                } else {
+                    "default"
+                },
+                page,
+                &genres.translation,
+                fts,
+            ),
+            Err(_) => Response::empty_404(),
+        },
+        ("GET", ["opds", "author"]) => opds_facet(req, "author", None, "Авторы", None, fts),
+        ("GET", ["opds", "author", prefix]) => opds_facet(
+            req,
+            "author",
+            Some(&decode_part(prefix)),
+            "Авторы",
+            None,
+            fts,
+        ),
+        ("GET", ["opds", "genre"]) => {
+            opds_facet(req, "genre", None, "Жанры", Some(&genres.translation), fts)
+        }
+        ("GET", ["opds", "genre", prefix]) => opds_facet(
+            req,
+            "genre",
+            Some(&decode_part(prefix)),
+            "Жанры",
+            Some(&genres.translation),
+            fts,
+        ),
+        ("GET", ["opds", kind @ ("author" | "genre"), prefix, name, page]) => {
+            match decode_part(page).parse() {
+                Ok(page) => opds_search_books(
+                    req,
+                    &format!(
+                        "facet:/{kind}/{}/{}",
+                        decode_part(prefix),
+                        decode_part(name)
+                    ),
+                    "title",
+                    page,
+                    &genres.translation,
+                    fts,
+                ),
+                Err(_) => Response::empty_404(),
+            }
+        }
+        ("GET", ["index", "log"]) => get_index_log(req, app),
+        ("GET", ["index", "state"]) => get_indexer_state(req, &state.indexer_process),
+        ("POST", ["index", "start"]) => index_start(req, app, &state.indexer_process),
+        ("POST", ["index", "stop"]) => index_stop(req, &state.indexer_process),
+        _ => Response::empty_404(),
+    }
+}
+
+fn decode_part(part: &str) -> String {
+    percent_encoding::percent_decode_str(part)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 fn urlenc(s: &str) -> String {
@@ -936,7 +1046,6 @@ fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
 mod opds_tests {
     use super::*;
     use atom_syndication::Feed;
-    use std::io::Read;
 
     fn response_body(response: Response) -> (String, Vec<(String, String)>) {
         let headers = response
@@ -944,9 +1053,7 @@ mod opds_tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect();
-        let (mut reader, _) = response.data.into_reader_and_size();
-        let mut body = String::new();
-        reader.read_to_string(&mut body).unwrap();
+        let body = String::from_utf8(response.data).unwrap();
         (body, headers)
     }
 
