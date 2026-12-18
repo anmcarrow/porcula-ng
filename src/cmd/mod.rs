@@ -10,6 +10,7 @@ use std::process::{ExitCode, Termination};
 mod facet;
 mod http;
 mod index;
+mod opds;
 mod query;
 mod server;
 pub use self::facet::run_facet;

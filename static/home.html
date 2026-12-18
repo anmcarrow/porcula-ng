@@ -376,7 +376,7 @@
                 var genre = [];
                 var facet = r["facet"];
                 for (var f in facet) {
-                    var m = facet[f].match(/\/file\/([^\/]+)\/([^\/]+)/);
+                    var m = facet[f].match(/^\/file\/([^\/]+)\/(.+)$/);
                     if (m) {
                         zipfile = m[1];
                         filename = m[2];

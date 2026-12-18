@@ -745,7 +745,7 @@ impl BookReader {
                 match p0 {
                     Some("file") => {
                         zipfile = p1.map(|x| x.to_owned()).unwrap_or_default();
-                        filename = p2.map(|x| x.to_owned()).unwrap_or_default();
+                        filename = p2.into_iter().chain(path).collect::<Vec<_>>().join("/");
                     }
                     Some("genre") => {
                         //skip level 1: "/genre/sf/sf_horror" -> "sf_horror"

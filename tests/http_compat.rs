@@ -67,10 +67,13 @@ fn http_catalog_remains_compatible() {
     let archive = std::fs::File::create(books.join("books.zip")).unwrap();
     let mut zip = zip::ZipWriter::new(archive);
     zip.start_file(
-        "folder/book #1.fb2",
+        "folder/sub folder/book #1.fb2",
         zip::write::SimpleFileOptions::default(),
     )
     .unwrap();
+    zip.write_all(fb2).unwrap();
+    zip.start_file("book #1.fb2", zip::write::SimpleFileOptions::default())
+        .unwrap();
     zip.write_all(fb2).unwrap();
     zip.finish().unwrap();
 
@@ -153,7 +156,14 @@ fn http_catalog_remains_compatible() {
             .to_ascii_lowercase()
             .contains("cache-control: no-cache")
     );
-    assert!(String::from_utf8(body).unwrap().contains("Example Book"));
+    let search: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(search["matches"].as_array().unwrap().iter().any(|book| {
+        book["facet"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|facet| facet.as_str() == Some("/file/books.zip/folder/sub folder/book #1.fb2"))
+    }));
     assert_eq!(
         request(server.port, "GET", "/porcula/facet?path=%2Fauthor").0,
         200
@@ -168,23 +178,61 @@ fn http_catalog_remains_compatible() {
     let (status, headers, body) = request(server.port, "GET", "/porcula/opds");
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("kind=navigation"));
-    assert!(String::from_utf8(body).unwrap().contains("<feed"));
+    let body = String::from_utf8(body).unwrap();
+    let navigation = roxmltree::Document::parse(&body).unwrap();
+    assert!(
+        navigation
+            .root_element()
+            .has_tag_name(("http://www.w3.org/2005/Atom", "feed"))
+    );
+    assert_eq!(
+        navigation
+            .descendants()
+            .filter(|node| node.has_tag_name(("http://www.w3.org/2005/Atom", "entry")))
+            .count(),
+        2
+    );
     let (status, headers, body) =
         request(server.port, "GET", "/porcula/opds/search/title/Example/0");
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("kind=acquisition"));
-    assert!(String::from_utf8(body).unwrap().contains("Example Book"));
+    let body = String::from_utf8(body).unwrap();
+    let catalog = roxmltree::Document::parse(&body).unwrap();
+    for download in [
+        "/porcula/book/books%2Ezip/book%20%231%2Efb2",
+        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
+    ] {
+        let book = catalog
+            .descendants()
+            .find(|node| {
+                node.has_tag_name(("http://www.w3.org/2005/Atom", "entry"))
+                    && node.children().any(|link| {
+                        link.has_tag_name(("http://www.w3.org/2005/Atom", "link"))
+                            && link.attribute("rel")
+                                == Some("http://opds-spec.org/acquisition/open-access")
+                            && link.attribute("href") == Some(download)
+                    })
+            })
+            .unwrap_or_else(|| panic!("missing OPDS download URL: {download}"));
+        assert!(book.children().any(|node| {
+            node.has_tag_name(("http://www.w3.org/2005/Atom", "title"))
+                && node.text() == Some("Example Book")
+        }));
+        let (status, _, body) = request(server.port, "GET", download);
+        assert_eq!(status, 200, "download URL: {download}");
+        assert_eq!(body, fb2);
+    }
     let (status, _, body) = request(
         server.port,
         "GET",
-        "/porcula/book/books%2Ezip/folder%2Fbook%20%231%2Efb2",
+        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
     );
     assert_eq!(status, 200);
     assert_eq!(body, fb2);
     let (status, _, body) = request(
         server.port,
         "GET",
-        "/porcula/book/books%2Ezip/folder%2Fbook%20%231%2Efb2/render",
+        "/porcula/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2/render",
     );
     assert_eq!(status, 200);
     assert!(String::from_utf8(body).unwrap().contains("Example text"));
