@@ -1,7 +1,8 @@
 # porcula-ng
 
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
-[![Security scanning: not configured](https://img.shields.io/badge/security%20scanning-not%20configured-lightgrey)](#security)
+[![RustSec audit (dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Adev)
+[![RustSec audit (main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
 [![Container: GHCR](https://img.shields.io/badge/container-GHCR-blue?logo=docker)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
@@ -155,9 +156,11 @@ Protect all routes, including operational endpoints, not just the web UI.
 Treat imported archives and books as untrusted input.
 
 The dev workflow runs formatting, Rust tests and Clippy before building and
-publishing the container image. It does **not** currently run an automated
-security scan; the badge above reflects that absence rather than a passing
-security check.
+publishing the container image. A separate RustSec workflow audits the locked
+Rust dependencies on pushes and pull requests to `dev` and `main`, and weekly
+on the default branch. The audit fails for reported vulnerabilities; other
+advisories, including unmaintained dependencies, are reported as warnings.
+The badges show workflow status, not a guarantee that the application is secure.
 
 ## Versioning
 
