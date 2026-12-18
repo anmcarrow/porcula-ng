@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "porcula"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "atom_syndication",
  "base64 0.22.1",

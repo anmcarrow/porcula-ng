@@ -29,6 +29,7 @@ pub const DEFAULT_LANGUAGE: &str = "ru";
 pub const DEFAULT_BASE_URL: &str = "/porcula";
 pub const DEFAULT_ASSETS_DIR: &str = "static";
 pub const GENRE_MAP_FILENAME: &str = "genre-map.txt";
+const APP_VERSION: &str = env!("PORCULA_VERSION");
 
 pub const COVER_IMAGE_WIDTH: u32 = 96;
 pub const COVER_IMAGE_HEIGHT: u32 = 144;
@@ -47,7 +48,7 @@ const APP_INFO: AppInfo = AppInfo {
     description: env!("CARGO_PKG_DESCRIPTION"),
     authors: env!("CARGO_PKG_AUTHORS"),
     homepage: env!("CARGO_PKG_HOMEPAGE"),
-    version: env!("CARGO_PKG_VERSION"),
+    version: APP_VERSION,
 };
 
 //language for user messages
@@ -111,7 +112,7 @@ pub fn parse_args() -> AppArgs {
 }
 
 #[derive(Parser, Debug)]
-#[clap(author, version, about, long_about = tr!(
+#[clap(author, version = APP_VERSION, about, long_about = tr!(
         "Full-text search on collection of e-books",
         "Полнотекстовый поиск по коллекции электронных книг"
     )
@@ -407,5 +408,25 @@ pub fn file_extension(s: &str) -> String {
     match s.rfind('.') {
         Some(i) => s[i..].to_lowercase(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_and_api_report_the_same_version() {
+        let output = AppArgs::try_parse_from(["porcula", "--version"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(output.trim(), format!("porcula {}", APP_INFO.version));
+
+        let base = env!("CARGO_PKG_VERSION");
+        let expected = match option_env!("PORCULA_DEV_REVISION") {
+            Some(revision) if !revision.is_empty() => format!("{base}-dev.g{revision}"),
+            _ => base.to_string(),
+        };
+        assert_eq!(APP_INFO.version, expected);
     }
 }

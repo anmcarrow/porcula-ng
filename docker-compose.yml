@@ -2,6 +2,8 @@ services:
   app:
     build:
       context: .
+      args:
+        PORCULA_DEV_REVISION: ${PORCULA_DEV_REVISION:-local}
     image: ${PORCULA_IMAGE:-porcula:local}
     command:
       - --index-dir

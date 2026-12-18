@@ -38,8 +38,15 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           image="ghcr.io/${REPOSITORY,,}"
-          docker build --tag "$image:dev" --tag "$image:sha-$COMMIT_SHA" .
-          docker run --rm "$image:dev" --help > /dev/null
+          docker build --build-arg "PORCULA_DEV_REVISION=$COMMIT_SHA" \
+            --tag "$image:dev" --tag "$image:sha-$COMMIT_SHA" .
+          version="$(docker run --rm "$image:dev" --version)"
+          case "$version" in
+            *"-dev.g$COMMIT_SHA") ;;
+            *) echo "Unexpected dev version: $version" >&2; exit 1 ;;
+          esac
+          docker run --rm --entrypoint cat "$image:dev" /VERSIONS.md \
+            | grep -Fx "Application: $version"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
       - name: Log in to GHCR
         env:
