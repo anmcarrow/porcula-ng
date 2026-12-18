@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+- Replaced Rouille with Axum and removed unmaintained HTTP dependencies.
+- Replaced `chrono` and `atom_syndication` with `time` and `quick-xml` for OPDS feeds.
+- Fixed OPDS and web interface links to books in nested ZIP directories.
+- Added RustSec auditing and expanded HTTP and OPDS compatibility tests.
+
 ## 0.7.2
 
 - Security hardening: обновлены зависимости, контейнер запускается без root,

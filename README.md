@@ -171,7 +171,7 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.2-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.3-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
@@ -187,6 +187,12 @@ Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
 can make a lot of noise on your disk.
 
 ## Changelog
+
+### 0.7.3 (upcoming)
+
+- Replaced Rouille with Axum and removed `chrono` and `atom_syndication`.
+- Fixed links to books in nested ZIP directories in OPDS and the web interface.
+- Added RustSec auditing and expanded HTTP and OPDS compatibility tests.
 
 ### 0.7.2 (upcoming)
 
