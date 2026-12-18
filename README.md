@@ -129,10 +129,15 @@ curl -X POST http://127.0.0.1:8083/indexupdate/start
 
 # Read the current status.
 curl http://127.0.0.1:8083/indexupdate/status
+
+# Read the log, index information or stop the update.
+curl 'http://127.0.0.1:8083/indexupdate/log?page=-1&page_size=30'
+curl http://127.0.0.1:8083/indexupdate/info
+curl -X POST http://127.0.0.1:8083/indexupdate/stop
 ```
 
-The POST response contains `id` and `code`; it returns HTTP 409 if an update
-is already running. The GET response is JSON, for example:
+The start and stop responses contain `id` and `code`. Start returns HTTP 409
+if an update is already running. The status response is JSON, for example:
 
 ```json
 {"running":false,"pid":null,"exit_code":0,"log":["Indexing completed"]}
@@ -143,9 +148,8 @@ last 10 lines, or an empty array if the log does not exist. A log read error
 returns HTTP 500.
 
 **Protect access through an external reverse proxy.** At minimum require a
-login and password for `/indexupdate` and its subpaths, and for the existing
-management endpoints `/index/start`, `/index/stop`, `/index/state`, and
-`/index/log`; otherwise those endpoints bypass protection of `/indexupdate`.
+login and password for `/indexupdate` and all its subpaths. The main page also
+requests `/indexupdate/info`, so its access depends on the same proxy policy.
 Use HTTPS, prevent direct backend access, and preferably protect the entire
 service. For password-protected endpoints, `curl --user username` prompts for
 the password. Authentication is not provided by Porcula itself.

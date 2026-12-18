@@ -65,26 +65,26 @@
         $follow.checked = true;
         $page.valueAsNumber = -1;
         setTimeout(follow, FOLLOW_INTERVAL);
-        fetch_state("index/start",{method:"POST"});
+        fetch_state("/indexupdate/start",{method:"POST"});
     };
     $stop.onclick = e => {
         $start.disabled = true;
         $stop.disabled = true;
         setTimeout(after_stop, STOP_TIMEOUT);
-        fetch_state("index/stop",{method:"POST"});
+        fetch_state("/indexupdate/stop",{method:"POST"});
     };
 
     function read_log() {
         let page = $page.valueAsNumber;
         let page_size = $page_size.valueAsNumber;
-        fetch(`index/log?page=${page}&page_size=${page_size}`)
+        fetch(`/indexupdate/log?page=${page}&page_size=${page_size}`)
             .then(res=>{
                 if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
                 return res.text();
             }).then(res=>{
                 $log_content.textContent = res;
             });
-        fetch_state("index/state");
+        fetch_state("/indexupdate/status");
     }
 
     function fetch_state(url, opts) {
@@ -93,9 +93,10 @@
                 if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
                 return res.json();
             }).then(res=>{
-                $("#pid").textContent = res.id;
-                $("#exit_code").textContent = res.code;
-                let running = res.id!=null;
+                let pid = res.pid ?? res.id;
+                $("#pid").textContent = pid ?? "";
+                $("#exit_code").textContent = res.exit_code ?? res.code ?? "";
+                let running = pid!=null;
                 $start.disabled = running;
                 $stop.disabled = !running;
                 if (!running && $follow.checked) {

@@ -180,7 +180,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
     let genres = &state.genre_map;
     match (req.method.as_str(), parts.as_slice()) {
         ("GET", ["about"]) => Response::json(&APP_INFO),
-        ("GET", ["index", "info"]) => handler_index_info(req, app, fts),
+        ("GET", ["indexupdate", "info"]) => handler_index_info(req, app, fts),
         ("GET", ["search"]) => handler_search(req, fts),
         ("GET", ["facet"]) => handler_facet(req, fts),
         ("GET", ["genre", "translation"]) => Response::json(&genres.translation),
@@ -249,13 +249,10 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                 Err(_) => Response::empty_404(),
             }
         }
-        ("GET", ["index", "log"]) => get_index_log(req, app),
-        ("GET", ["index", "state"]) => get_indexer_state(req, &state.indexer_process),
+        ("GET", ["indexupdate", "log"]) => get_index_log(req, app),
         ("GET", ["indexupdate", "status"]) => get_indexer_status(app, &state.indexer_process),
-        ("POST", ["index", "start"] | ["indexupdate", "start"]) => {
-            index_start(req, app, &state.indexer_process)
-        }
-        ("POST", ["index", "stop"]) => index_stop(req, &state.indexer_process),
+        ("POST", ["indexupdate", "start"]) => index_start(req, app, &state.indexer_process),
+        ("POST", ["indexupdate", "stop"]) => index_stop(req, &state.indexer_process),
         _ => Response::empty_404(),
     }
 }
@@ -866,6 +863,9 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
 }
 
 fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
+    let Some(pid) = check_indexer_state(indexer_process).id else {
+        return get_indexer_state(req, indexer_process);
+    };
     // try cancel indexing nicely
     if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
         debug!("sending STOP signal to indexing process");
@@ -879,8 +879,12 @@ fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
         // mutex scope
         let indexer_process = indexer_process.clone();
         let mut guard = indexer_process.lock().unwrap();
-        if let Some(ref mut child) = *guard {
-            child.kill().unwrap();
+        if let Some(ref mut child) = *guard
+            && child.id() == pid
+            && matches!(child.try_wait(), Ok(None))
+            && let Err(error) = child.kill()
+        {
+            return Response::text(error.to_string()).with_status_code(500);
         }
     }
     get_indexer_state(req, indexer_process)

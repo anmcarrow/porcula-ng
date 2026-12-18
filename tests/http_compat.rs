@@ -152,6 +152,7 @@ fn http_catalog_uses_root_urls() {
     for link in ["/authors", "/genres", "/keywords", "/indexupdate"] {
         assert!(home.contains(&format!("href=\"{link}\"")));
     }
+    assert!(home.contains("/indexupdate/info"));
     let etag = headers
         .lines()
         .find_map(|line| {
@@ -185,7 +186,13 @@ fn http_catalog_uses_root_urls() {
         let (status, headers, body) = request(server.port, "GET", path);
         assert_eq!(status, 200, "{path}");
         assert!(headers.to_ascii_lowercase().contains("text/html"));
-        assert!(String::from_utf8(body).unwrap().contains(text), "{path}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains(text), "{path}");
+        if path == "/indexupdate" {
+            for endpoint in ["start", "stop", "status", "log"] {
+                assert!(body.contains(&format!("/indexupdate/{endpoint}")));
+            }
+        }
     }
     for path in [
         "/porcula/home.html",
@@ -383,10 +390,22 @@ fn http_catalog_uses_root_urls() {
     ] {
         assert_eq!(request(server.port, "GET", path).0, 200, "{path}");
     }
-    let (status, _, body) = request(server.port, "GET", "/index/state");
+    let (status, _, body) = request(server.port, "GET", "/indexupdate/info");
     assert_eq!(status, 200);
     assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
-    assert_eq!(request(server.port, "GET", "/index/start").0, 404);
+    for (method, path) in [
+        ("GET", "/index/info"),
+        ("GET", "/index/state"),
+        ("GET", "/index/log"),
+        ("POST", "/index/start"),
+        ("POST", "/index/stop"),
+    ] {
+        assert_eq!(request(server.port, method, path).0, 404, "{method} {path}");
+    }
+    let (status, _, body) = request(server.port, "POST", "/indexupdate/stop");
+    assert_eq!(status, 200);
+    let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(state["id"].is_null());
     let (status, headers, body) = request(server.port, "GET", "/indexupdate/status");
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("no-cache"));
@@ -398,6 +417,9 @@ fn http_catalog_uses_root_urls() {
 
     let log_path = index.join("index.log");
     std::fs::write(&log_path, "one\ntwo").unwrap();
+    let (status, _, body) = request(server.port, "GET", "/indexupdate/log?page=-1&page_size=1");
+    assert_eq!(status, 200);
+    assert_eq!(body, b"two");
     let (_, _, body) = request(server.port, "GET", "/indexupdate/status");
     let state: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(state["log"], serde_json::json!(["one", "two"]));

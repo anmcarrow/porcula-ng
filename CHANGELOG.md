@@ -8,6 +8,8 @@
   `/porcula/*` URLs are no longer supported; update clients and proxy rules.
 - Added `POST /indexupdate/start` and `GET /indexupdate/status` for incremental
   indexing and status reporting with the last 10 log lines.
+- Moved the remaining index information and management endpoints from `/index/*`
+  to `/indexupdate/*`; old paths are no longer supported.
 - Prevented concurrent indexing starts and fixed log-tail handling for files
   without a final newline.
 

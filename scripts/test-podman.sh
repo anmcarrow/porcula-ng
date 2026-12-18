@@ -129,7 +129,7 @@ echo "Service: $base_url/"
 echo "OPDS:    $base_url/opds"
 echo "Project: $project (context: $DOCKER_CONTEXT, image: $PORCULA_IMAGE)"
 echo "Index information:"
-curl --silent --show-error --fail --max-time 10 "$base_url/index/info"
+curl --silent --show-error --fail --max-time 10 "$base_url/indexupdate/info"
 echo
 echo "Container status:"
 compose ps -a

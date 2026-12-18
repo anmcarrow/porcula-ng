@@ -115,7 +115,7 @@
 
         //load index metadata
         $.when(
-            $.getJSON("index/info", function (data) { index_info = data; })
+            $.getJSON("/indexupdate/info", function (data) { index_info = data; })
         ).then(function(){
             $("#book_count").text(index_info.count);
             if (index_info.settings.stemmer=="off") {
