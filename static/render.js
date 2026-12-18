@@ -2,6 +2,25 @@
 let last_word_index = -1;
 const params = new URLSearchParams(window.location.search);
 
+var readerFont = storage.getItem("reader_font") || "18";
+var readerTheme = storage.getItem("reader_theme") || "light";
+if (["16", "18", "20", "22", "24"].indexOf(readerFont) < 0) readerFont = "18";
+if (["paper", "light", "dark"].indexOf(readerTheme) < 0) readerTheme = "light";
+$("#reader-font").val(readerFont);
+$("#reader-theme").val(readerTheme);
+function apply_reader_settings() {
+    document.body.style.fontSize = $("#reader-font").val() + "px";
+    document.body.setAttribute("data-theme", $("#reader-theme").val());
+}
+apply_reader_settings();
+$("#reader-font, #reader-theme").change(function () {
+    storage.setItem("reader_font", $("#reader-font").val());
+    storage.setItem("reader_theme", $("#reader-theme").val());
+    apply_reader_settings();
+});
+
+$("#content table").wrap('<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица с горизонтальной прокруткой"></div>');
+
 //word search
 if (params.has('find')) {
     const find_words = params.get('find');
@@ -38,14 +57,14 @@ if (params.has('find')) {
             if (ch) this.innerHTML = html;
         });
         //word buttons
-        let h = '<span class="hide">X</span>';
+        let h = '<span class="hide" data-tooltip="Скрыть список слов">X</span>';
         for (let i in words) {
-            h += '<span class="word" onclick="next_word('+i+')">' + words[i].word + '</span>';
+            h += '<span class="word" data-tooltip="Найти следующее вхождение слова" onclick="next_word('+i+')">' + words[i].word + '</span>';
         }
         $("body").append('<div class="find_words">' + h + '</div>');
     }
 }
-if (storage.getItem("hide_words")) {
+if (storage.getItem("hide_words") == "1") {
     $('.find_words').hide();
 }
 
@@ -94,6 +113,58 @@ function show_words() {
 
 
 $(".find_words .hide").click(hide_words);
+
+var bookTitle = document.title.replace(/\s+/g, " ").trim().toLowerCase();
+var bookBody = $("#content .body").first();
+var bookHeadings = bookBody.children(".title").first()
+    .add(bookBody.children(".section").first().children(".title").first());
+if (bookTitle) {
+    [false, true].some(function (allowPrefix) {
+        var found = false;
+        bookHeadings.each(function () {
+            var bookHeading = $(this);
+            var titleParagraphs = bookHeading.children("p");
+            var matchesTitle = function (text) {
+                text = text.replace(/\s+/g, " ").trim().toLowerCase();
+                return text === bookTitle || (allowPrefix && text.length >= 3 && bookTitle.indexOf(text + " ") === 0);
+            };
+            if (titleParagraphs.length) {
+                var match = titleParagraphs.filter(function () { return matchesTitle(this.textContent); }).first();
+                if (!match.length) return;
+                match.addClass("reader-book-title");
+            } else {
+                if (!matchesTitle(bookHeading.text())) return;
+                bookHeading.wrapInner('<span class="reader-book-title"></span>');
+            }
+            bookHeading.addClass("reader-book-heading");
+            found = true;
+            return false;
+        });
+        return found;
+    });
+}
+
+var separatorPattern = /^[^\S\r\n]*(?:\*\*\*|\*[^\S\r\n]+\*[^\S\r\n]+\*)[^\S\r\n]*$/;
+$("#content p, #content .subtitle, #content .v").each(function () {
+    if (!this.querySelector("br, img, hr, table") && separatorPattern.test(this.textContent)) {
+        this.classList.add("reader-separator");
+    } else if (this.querySelector("br")) {
+        Array.from(this.childNodes).forEach(function (node) {
+            if (node.nodeType !== Node.TEXT_NODE &&
+                (node.nodeType !== Node.ELEMENT_NODE || !/^(A|SPAN|STRONG|EM|SUP|SUB)$/.test(node.nodeName) ||
+                    node.querySelector("br, img, hr, table"))) return;
+            if (!separatorPattern.test(node.textContent)) return;
+            if (node.previousSibling && node.previousSibling.nodeName !== "BR") return;
+            if (node.nextSibling && node.nextSibling.nodeName !== "BR") return;
+            if (node.previousSibling) node.previousSibling.classList.add("reader-separator-break");
+            if (node.nextSibling) node.nextSibling.classList.add("reader-separator-break");
+            var separator = document.createElement("span");
+            separator.className = "reader-separator";
+            node.parentNode.replaceChild(separator, node);
+            separator.appendChild(node);
+        });
+    }
+});
 
 var paragraphs = $('p'); //[element]
 
@@ -213,10 +284,12 @@ if (titles.length > 1) { //do not show empty TOC or one-line TOC
 }
 else {
     $(".toc").remove();
+    $(".show_toc").prop("disabled", true);
 }
 
 //title closest to viewport' center
 function closest_title() {
+    if (!titles.length) return null;
     var y = window.pageYOffset + window.innerHeight/2;
     var a = 0;
     var b = titles.length;
@@ -234,6 +307,7 @@ function closest_title() {
 
 //paragraph closest to viewport' center, binary search in paragraphs array
 function closest_para() {
+    if (!paragraphs.length) return null;
     var y = window.pageYOffset + window.innerHeight/2;
     var a = 0;
     var b = paragraphs.length;
@@ -250,8 +324,10 @@ function closest_para() {
 }
 
 function show_toc() {
+    if (!$(".toc").length) return;
     var id = closest_title();
     $(".toc").show();
+    $(".show_toc").attr("aria-expanded", "true");
     $('.toc li').removeClass("current");
     //highlight closest title
     if (id) {
@@ -275,12 +351,15 @@ $(".show_toc").click(function (e) {
 });
 $(".toc .hide").click(function () {
     $(".toc").hide();
+    $(".show_toc").attr("aria-expanded", "false").focus();
 });
 $(".toc").on("click", "a", function (e) {
     $(".toc").hide();
+    $(".show_toc").attr("aria-expanded", "false");
 });
 $(".body").click(function () {
     $(".toc").hide();
+    $(".show_toc").attr("aria-expanded", "false");
 });
 
 //read progress
@@ -332,10 +411,10 @@ for (i in state.m) {
   $('#'+state.m[i]).addClass('bookmark bm'+i);
 }
 
-function save_state() {
+function save_state(force) {
     var id = closest_para();
     if (!id) return;
-    if (id==read_position) return;
+    if (id==read_position && !force) return;
     read_position = id;
     window.history.replaceState(null, "", "#" + id);
     state.d = (new Date()).toISOString();
@@ -398,7 +477,7 @@ function toggle_bookmark() {
         state.c = (i>0) ? i-1 : 0;
         $('#'+id).removeClass('bookmark bm'+i);
     }
-    save_state();  
+    save_state(true);
 }
 
 function prev_bookmark() {
@@ -458,10 +537,13 @@ function goto_bookmark(n) {
 
 window.addEventListener('keydown', function (e) {
     if (!e) e = window.event;
+    if (/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName) &&
+        e.code != 'Escape' && e.keyCode != 27) return;
     switch (e.code) {
         case 'KeyT': case 84:
             if ($(".toc:visible").length) {
-                $(".toc").hide()
+                $(".toc").hide();
+                $(".show_toc").attr("aria-expanded", "false");
             }
             else {
                 show_toc();
@@ -488,7 +570,8 @@ window.addEventListener('keydown', function (e) {
             }
             break;
         case 'Escape': case 27:
-            $(".toc").hide(); 
+            $(".toc").hide();
+            $(".show_toc").attr("aria-expanded", "false");
             break;
         case 'KeyB': case 66:
             if (!e.ctrlKey && !e.altKey) toggle_bookmark();

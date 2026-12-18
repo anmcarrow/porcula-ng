@@ -20,7 +20,6 @@ use crate::sort::LocalString;
 use crate::tr;
 
 const CACHE_IMMUTABLE: u64 = 31_536_000;
-const CACHE_STATIC_ASSET: u64 = 86_400;
 const OPDS_PAGE_ENTRIES: usize = 20;
 
 type IndexerProcess = Arc<Mutex<Option<Child>>>;
@@ -149,26 +148,11 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     Some("txt") => "text/plain; charset=utf8",
                     _ => guessed.as_ref(),
                 };
-                let etag = resolved
-                    .metadata()
-                    .ok()
-                    .and_then(|metadata| metadata.modified().ok())
-                    .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|modified| (modified.as_secs() ^ 0xd3f4_0305_c9f8_e911_u64).to_string());
-                let mut response = Response::from_data(mime, data).with_public_cache(3600);
-                if let Some(etag) = etag {
-                    if req.header("If-None-Match") == Some(etag.as_str()) {
-                        response.status = 304;
-                        response.data.clear();
-                    }
-                    response.headers.push(("etag".into(), etag));
-                }
-                return response;
+                return Response::from_data(mime, data).with_no_cache();
             }
         }
         if let Some(asset) = assets::get(relative) {
-            return Response::from_data(asset.content_type, asset.content)
-                .with_public_cache(CACHE_STATIC_ASSET);
+            return Response::from_data(asset.content_type, asset.content).with_no_cache();
         }
     }
     let Some(path) = req.raw_path().strip_prefix('/') else {
@@ -411,7 +395,7 @@ fn handler_render(
                 start = found + substr.len();
             }
             html.push_str(&tmpl[start..]);
-            Response::from_data("text/html", html).with_public_cache(CACHE_IMMUTABLE)
+            Response::from_data("text/html", html).with_no_cache()
         }
         None => Response::empty_404(),
     }

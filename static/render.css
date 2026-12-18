@@ -4,15 +4,37 @@
     color: #2c2c2c;
     background-color: #eeeddc;
     font-family: Arial;
-    font-size: 14pt;
-    line-height: 20pt;
+    font-size: 18px;
+    line-height: 1.5;
 }
-img { 
-    max-width: 60em; 
+img {
+    max-width: 100%;
+    height: auto;
+}
+#content, .description {
+    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
+}
+#content {
+    padding: 0 1rem;
+}
+#content img {
+    display: block;
+    box-sizing: border-box;
+    margin: 0 auto;
+    padding: 10px;
+}
+.table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.table-scroll:focus-visible {
+    outline: 3px solid #285a91;
 }
 @media (min-width: 320px) and (max-width: 480px) {
     body { max-width: 30em; }
-    img { max-width: 30em; }
+    img { max-width: 100%; }
 }
 .body { 
     display: block; 
@@ -27,6 +49,26 @@ img {
     cursor: default;
     color: #2c2c2c;
 }
+#content .body > .title,
+#content .body > .section > .title,
+#content .body > .section > .section > .title,
+#content .body > .section > .section > .section > .title,
+#content h1, #content h2, #content h3,
+#content .h1, #content .h2, #content .h3 {
+    text-align: center;
+}
+#content .reader-book-title {
+    font-size: 1.75em;
+}
+#content .body > .title p,
+#content .body > .section > .title p,
+#content .body > .section > .section > .title p,
+#content .body > .section > .section > .section > .title p,
+#content h1 p, #content h2 p, #content h3 p,
+#content .h1 p, #content .h2 p, #content .h3 p {
+    text-align: center;
+    text-indent: 0;
+}
 .subtitle {
     font-size: large;
     font-weight: bold;
@@ -34,11 +76,12 @@ img {
 .section {
     padding: 1em 1em 1em 1em;
     border-top: 1px dotted #777;
-    font-size: medium;
+    font-size: inherit;
     font-weight: normal;
 }
 .cite {
     margin-left: 5em;
+    padding: 10px;
     text-shadow: 1px 1px 0.5px #ddd;
     font-style: italic;
 }
@@ -76,26 +119,99 @@ p {
     text-align: justify;
     text-indent: 2em;
 }
+p img {
+    max-width: 100%;
+}
+#content .reader-separator {
+    text-align: center;
+    text-indent: 0;
+}
+#content span.reader-separator {
+    display: block;
+}
+#content br.reader-separator-break {
+    display: none;
+}
 
 .goback {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 1;
-    width: 120px;
-    height: 100%;
+    color: inherit;
 }
 .show_toc {
-    position: fixed;
-    top: 0;
-    right: 0;
-    z-index: 1;
-    width: 120px;
-    height: 100%;
+    cursor: pointer;
 }
-.goback:hover, .show_toc:hover {
-    background-color: #e6ead6;
-    background-color: rgba(230,234,214,0.5);
+.reader-controls {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0.4em;
+    background: #e2e3d0;
+    color: #222;
+    font: 16px Arial, sans-serif;
+}
+.reader-controls a, .reader-controls button, .reader-controls select, .toc button {
+    font: inherit;
+    padding: 0.4em;
+}
+.reader-controls a:focus-visible, .reader-controls button:focus-visible,
+.reader-controls select:focus-visible, .toc button:focus-visible {
+    outline: 3px solid #285a91;
+    outline-offset: 2px;
+}
+body[data-theme="light"] {
+    color: #263a4d;
+    background: #f5f9fb;
+}
+body[data-theme="light"] #content .title,
+body[data-theme="light"] #content .subtitle,
+body[data-theme="light"] #content h1, body[data-theme="light"] #content h2,
+body[data-theme="light"] #content h3, body[data-theme="light"] #content h4,
+body[data-theme="light"] #content h5, body[data-theme="light"] #content h6 {
+    color: #274c66;
+}
+body[data-theme="light"] #content .body,
+body[data-theme="light"] #content .section {
+    border-color: #b7cfdf;
+}
+body[data-theme="light"] #content hr {
+    border: 0;
+    border-top: 1px solid #b7cfdf;
+}
+body[data-theme="light"] #content a {
+    color: #285d83;
+}
+body[data-theme="light"] #content :target {
+    background-color: #dcebf5;
+}
+body[data-theme="light"] #content .cite {
+    text-shadow: 1px 1px 0.5px #d5e5ee;
+}
+body[data-theme="paper"] #content .title,
+body[data-theme="paper"] #content .subtitle,
+body[data-theme="paper"] #content h1, body[data-theme="paper"] #content h2,
+body[data-theme="paper"] #content h3, body[data-theme="paper"] #content h4,
+body[data-theme="paper"] #content h5, body[data-theme="paper"] #content h6 {
+    font-family: Georgia, "Times New Roman", serif;
+}
+body[data-theme="dark"] {
+    color: #eee;
+    background: #1c1c1c;
+}
+body[data-theme="dark"] .title, body[data-theme="dark"] .backlink {
+    color: #eee;
+}
+body[data-theme="dark"] #content a {
+    color: #a9cbff;
+}
+body[data-theme="dark"] #content :target {
+    background: #4a4525;
+}
+body[data-theme] #content .reader-book-title:target:not(.bookmark),
+body[data-theme] #content .reader-book-heading:target:not(.bookmark) {
+    background-color: transparent;
 }
 .toc {
     position: fixed;
@@ -103,11 +219,12 @@ p {
     right: 0;
     height: 100vh;
     overflow: scroll;
-    z-index: 2;
+    z-index: 4;
     min-width: 30%;
     max-width: 70%;
     background-color: #ffd;
     background-color: rgba(255,255,221,1);
+    color: #222;
     border: 2px solid #ddd;
     border-radius: 4px;
     font-size: 9pt;
@@ -123,6 +240,9 @@ p {
 .toc li.current a {
     color: #fafafa;
     background-color: #333;
+}
+body[data-theme="light"] .toc li.current a {
+    background-color: #326a91;
 }
 .toc .hide {
     position: fixed;
@@ -142,6 +262,11 @@ p {
     z-index: 1;
     bottom: 0;
     background-color: #eee;
+    color: #222;
+}
+body[data-theme="light"] .find_words {
+    background-color: #edf3f6;
+    color: #263a4d;
 }
 .find_words .word {
     font: 12pt Arial;
@@ -181,6 +306,93 @@ span.word.hl { background-color: #ff7; color: #2c2c2c; }
 }
 .description span {
     margin-right: 1em;
+}
+
+.reader-controls {
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #d5e0e8;
+    border-radius: 0 0 0.7em 0.7em;
+    background: #f3f7fa;
+    color: #263a4d;
+    box-shadow: 0 3px 12px rgba(35, 64, 87, 0.1);
+    font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+}
+.reader-controls a, .reader-controls button, .toc button {
+    display: inline-block;
+    padding: 0.55em 1em;
+    border: 1px solid #b5c8d7;
+    border-radius: 0.55em;
+    color: #274c66;
+    background: #e4edf4 linear-gradient(to bottom, #fff 0%, #edf4f9 48%, #dce8f1 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 3px rgba(37, 65, 87, 0.12);
+    font: 600 0.875rem/1.2 system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    text-decoration: none;
+    cursor: pointer;
+}
+.reader-controls a:hover, .reader-controls button:hover:not(:disabled), .toc button:hover {
+    border-color: #82a7c0;
+    background: #dcebf5 linear-gradient(to bottom, #fff, #d6e8f4);
+}
+.reader-controls button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.reader-controls select {
+    padding: 0.45em 0.65em;
+    border: 1px solid #b9cad7;
+    border-radius: 0.5em;
+    color: #263a4d;
+    background: #fff;
+}
+.toc {
+    border: 1px solid #ccdce8;
+    border-radius: 0.7em 0 0 0.7em;
+    background: #f8fbfd;
+    color: #263a4d;
+    box-shadow: 0 4px 18px rgba(35, 64, 87, 0.16);
+}
+.toc a {
+    color: #285d83;
+}
+.toc .hide {
+    top: 10px;
+    right: 10px;
+    margin: 0;
+}
+.find_words {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+}
+.find_words .hide {
+    position: static;
+}
+#ui-tooltip {
+    position: fixed;
+    z-index: 10000;
+    max-width: min(24rem, calc(100vw - 16px));
+    max-height: 40vh;
+    overflow: hidden;
+    padding: 0.5em 0.7em;
+    border-radius: 0.4em;
+    color: #fff;
+    background: #263a4d;
+    box-shadow: 0 3px 12px rgba(20, 38, 52, 0.25);
+    font: 0.875rem/1.35 system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+.description {
+    border-radius: 0.6em;
+    background: #edf3f6;
+    color: #344f63;
+}
+body[data-theme="dark"] .description {
+    background: #293840;
+    color: #e0eaf0;
 }
 
 .bookmark {

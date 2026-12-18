@@ -100,10 +100,10 @@ porcula server --listen=0.0.0.0:5678
 Read [Security](#security) before exposing the service to other devices.
 
 The web UI supports title and text search, author and genre browsing, and
-reading books in a new browser tab. Click a book title and then its cover to
-download the FB2 file. Substring, regular-expression and fuzzy searches are
-available but can be slow. The current narrow-screen layout hides some
-information and may not work well on every device.
+reading books in a new browser tab. Search results provide **Read**, **Download**
+and **Details** actions. The reader offers text-size and theme settings, and
+stores them and reading progress locally in the browser. Substring,
+regular-expression and fuzzy searches are available but can be slow.
 
 The OPDS implementation includes compatibility checks for OPDS 1.2; this is
 not a claim of complete compatibility with every OPDS client or version.
@@ -179,6 +179,11 @@ change the host port. Copying archives into the volume does not remove files
 that were previously loaded. The indexer runs a full reindex and clears the
 selected Compose project's index volume: use a separate Compose project for
 testing and do not point it at a real index.
+
+Compose builds use a cached dependency layer and a faster test profile (LTO
+disabled, three compiler jobs). Override `PORCULA_BUILD_JOBS`,
+`PORCULA_RELEASE_LTO`, or `PORCULA_RELEASE_CODEGEN_UNITS` if needed. Direct
+`docker build` retains the image's release settings.
 
 For local Podman testing, `./scripts/test-podman.sh` automates the build, data
 loading, indexing and startup. It removes containers and volumes belonging to

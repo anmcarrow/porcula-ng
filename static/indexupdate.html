@@ -2,52 +2,54 @@
 <html>
 <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Индексация книг</title>
+    <link rel="stylesheet" href="/site.css" />
     <style>
-        * {
-            -moz-box-sizing: border-box;
-            -webkit-box-sizing: border-box;
-            box-sizing: border-box;
-        }
-        body {
-            margin: auto;
-            padding: 5px 5px 20px 5px;
-            font: 12pt Arial;
-            color: #222;
-            background-color: #fefefe;
-        }
-        #page { width:3em; }
-        #page_size { width:3em; }
-        #log_content { font:8pt monospace; border:1px inset; }
-        .process key { display:table-cell; width:6em; height:3ex; text-align:right; padding-right:1ex; }
-        .process val { display:table-cell; width:4em; height:3ex; border:2px solid #888; }
+        #page { width:4.75em; }
+        #page_size { width:4.75em; }
+        #log_content { font:10pt monospace; padding: 0.75em; white-space:pre-wrap; overflow-wrap:anywhere; max-height:60vh; overflow:auto; }
+        .process { display:flex; flex-wrap:wrap; gap:0.5em; }
+        .process dt { font-weight:bold; }
+        .process dd { margin:0 1em 0 0; }
     </style>
 </head>
 <body>
+    <nav class="section-tabs" aria-label="Разделы библиотеки">
+        <a class="list" href="/" data-tooltip="Поиск книг">Поиск</a>
+        <a class="list" href="/genres" data-tooltip="Просмотреть жанры">Жанры</a>
+        <a class="list" href="/authors" data-tooltip="Просмотреть авторов">Авторы</a>
+        <a class="list" href="/keywords" data-tooltip="Просмотреть ключевые слова">Ключевые слова</a>
+        <a class="list" href="/indexupdate" aria-current="page" data-tooltip="Управление индексацией">Индексация</a>
+    </nav>
+    <main class="body-content content-card">
+    <h1 class="visually-hidden">Индексация книг</h1>
     <div id="ctl">
-        <input id="start" type="button" value="Запустить индексацию"/>
-        <input id="stop" type="button" value="Прервать" disabled/>
+        <input id="start" type="button" value="Запустить индексацию" data-tooltip="Запустить обновление индекса"/>
+        <input id="stop" type="button" value="Прервать" data-tooltip="Остановить текущую индексацию" disabled/>
     </div>
-    <div id="msg"> </div>
+    <p id="status" role="status" aria-live="polite">Проверка состояния…</p>
+    <div id="msg" role="alert"></div>
     <div id="log">
         <h2>Журнал</h2>
         <div id="log_nav">
-            <label>страница:<input id="page" type="number" maxlength="5" value="-1"/></label>
-            <label>строк:<input id="page_size" type="number" maxlength="5" min="10" step="10" value="30"/></label>
-            <label>следовать<input id="follow" type="checkbox" checked></label>
-            <input id="refresh" type="button" value="обновить"/></label>
+            <label>страница:<input id="page" type="number" maxlength="5" value="-1" data-tooltip="Номер страницы журнала; -1 — последняя"/></label>
+            <label>строк:<input id="page_size" type="number" maxlength="5" min="10" step="10" value="30" data-tooltip="Количество строк на странице журнала"/></label>
+            <label>следовать<input id="follow" type="checkbox" checked data-tooltip="Автоматически обновлять журнал во время индексации"></label>
+            <input id="refresh" type="button" value="обновить" data-tooltip="Обновить журнал и состояние"/>
         </div>
         <pre id="log_content"></pre>
-        <div class="process">
-            <key>Process ID</key><val id="pid">1</val>
-            <key>Exit code</key><val id="exit_code"></val>
-        </div>
+        <dl class="process">
+            <dt>ID процесса</dt><dd id="pid"></dd>
+            <dt>Код завершения</dt><dd id="exit_code"></dd>
+        </dl>
     </div>
+    </main>
 </body>
 </html>
+<script src="/common.js"></script>
 <script>
     const FOLLOW_INTERVAL = 5*1000;
-    const STOP_TIMEOUT = 3*1000;
     const $ = s => document.querySelector(s);
     let $msg = $("#msg");
     let $page = $("#page");
@@ -56,71 +58,88 @@
     let $log_content = $("#log_content");
     let $start = $("#start");
     let $stop = $("#stop");
-
-    document.addEventListener('error', e => $msg.textContent = e );
+    let $status = $("#status");
+    let timer = null;
+    let busy = false;
+    let statusError = false;
 
     $("#refresh").onclick = read_log;
     $start.onclick = e => {
-        $start.disabled = true;
         $follow.checked = true;
         $page.valueAsNumber = -1;
-        setTimeout(follow, FOLLOW_INTERVAL);
-        fetch_state("/indexupdate/start",{method:"POST"});
+        change_state("/indexupdate/start", "Запуск индексации…");
     };
     $stop.onclick = e => {
+        change_state("/indexupdate/stop", "Остановка индексации…");
+    };
+
+    function change_state(url, message) {
+        busy = true;
         $start.disabled = true;
         $stop.disabled = true;
-        setTimeout(after_stop, STOP_TIMEOUT);
-        fetch_state("/indexupdate/stop",{method:"POST"});
-    };
+        $status.textContent = message;
+        $msg.textContent = "";
+        statusError = false;
+        fetch(url, {method:"POST"})
+            .then(check_response)
+            .then(() => { busy = false; read_log(); })
+            .catch(error => {
+                busy = false;
+                $msg.textContent = "Ошибка: " + error.message;
+                read_log();
+            });
+    }
+
+    function check_response(res) {
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+        return res;
+    }
 
     function read_log() {
         let page = $page.valueAsNumber;
         let page_size = $page_size.valueAsNumber;
         fetch(`/indexupdate/log?page=${page}&page_size=${page_size}`)
-            .then(res=>{
-                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
-                return res.text();
-            }).then(res=>{
-                $log_content.textContent = res;
-            });
-        fetch_state("/indexupdate/status");
+            .then(check_response)
+            .then(res => res.text())
+            .then(res => { $log_content.textContent = res || "Журнал пуст."; })
+            .catch(() => { $log_content.textContent = "Журнал пока недоступен."; });
+        fetch_state();
     }
 
-    function fetch_state(url, opts) {
-        fetch(url,opts)
-            .then(res=>{
-                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
-                return res.json();
-            }).then(res=>{
-                let pid = res.pid ?? res.id;
-                $("#pid").textContent = pid ?? "";
-                $("#exit_code").textContent = res.exit_code ?? res.code ?? "";
-                let running = pid!=null;
-                $start.disabled = running;
-                $stop.disabled = !running;
-                if (!running && $follow.checked) {
-                    $follow.checked = false;
+    function fetch_state() {
+        fetch("/indexupdate/status")
+            .then(check_response)
+            .then(res => res.json())
+            .then(res => {
+                if (statusError) $msg.textContent = "";
+                statusError = false;
+                $("#pid").textContent = res.pid == null ? "—" : res.pid;
+                $("#exit_code").textContent = res.exit_code == null ? "—" : res.exit_code;
+                if (!busy) {
+                    $status.textContent = res.running ? "Индексация выполняется." :
+                        res.exit_code == null ? "Индексация не запущена." :
+                        res.exit_code == 0 ? "Индексация завершена." : "Индексация завершилась с ошибкой.";
+                    $start.disabled = res.running;
+                    $stop.disabled = !res.running;
                 }
+                clearTimeout(timer);
+                if ($follow.checked && res.running) timer = setTimeout(read_log, FOLLOW_INTERVAL);
+            })
+            .catch(error => {
+                $status.textContent = "Состояние индексации недоступно.";
+                $msg.textContent = "Ошибка: " + error.message;
+                statusError = true;
+                $start.disabled = true;
+                $stop.disabled = true;
             });
-    }
-
-    function after_stop() {
-        read_log();
-        $follow.checked = false;
-    }
-
-    function follow() {
-        if ($follow.checked) {
-            read_log();
-            setTimeout(follow, FOLLOW_INTERVAL);
-        }
     }
 
     $follow.onchange = e => {
         if ($follow.checked) {
             $page.valueAsNumber = -1;
-            setTimeout(follow, FOLLOW_INTERVAL);
+            read_log();
+        } else {
+            clearTimeout(timer);
         }
     };
     read_log();

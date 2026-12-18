@@ -27,6 +27,14 @@ fn request(port: u16, method: &str, path: &str) -> (u16, String, Vec<u8>) {
     request_with_headers(port, method, path, "")
 }
 
+fn assert_navigation(html: &str, active: &str) {
+    for path in ["/", "/genres", "/authors", "/keywords", "/indexupdate"] {
+        assert!(html.contains(&format!("href=\"{path}\"")), "{path}");
+    }
+    assert!(html.contains(&format!("href=\"{active}\" aria-current=\"page\"")));
+    assert_eq!(html.matches("aria-current=\"page\"").count(), 1);
+}
+
 fn request_with_headers(
     port: u16,
     method: &str,
@@ -149,29 +157,19 @@ fn http_catalog_uses_root_urls() {
     let (status, headers, body) = request(server.port, "GET", "/?query=Example");
     assert_eq!(status, 200);
     let home = String::from_utf8(body).unwrap();
-    for link in ["/authors", "/genres", "/keywords", "/indexupdate"] {
-        assert!(home.contains(&format!("href=\"{link}\"")));
-    }
+    assert_navigation(&home, "/");
     assert!(home.contains("/indexupdate/info"));
-    let etag = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("etag").then(|| value.trim())
-        })
-        .unwrap();
-    let (status, _, body) = request_with_headers(
-        server.port,
-        "GET",
-        "/",
-        &format!("If-None-Match: {etag}\r\n"),
-    );
-    assert_eq!(status, 304);
-    assert!(body.is_empty());
+    assert!(headers.to_ascii_lowercase().contains("no-store"));
+    std::fs::write(server.dir.join("static/index.html"), "updated UI").unwrap();
+    let (status, headers, body) =
+        request_with_headers(server.port, "GET", "/", "If-None-Match: \"old\"\r\n");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("no-store"));
+    assert_eq!(body, b"updated UI");
     std::fs::remove_file(server.dir.join("static/index.html")).unwrap();
     let (status, headers, body) = request(server.port, "GET", "/");
     assert_eq!(status, 200);
-    assert!(headers.to_ascii_lowercase().contains("max-age=86400"));
+    assert!(headers.to_ascii_lowercase().contains("no-store"));
     assert!(
         String::from_utf8(body)
             .unwrap()
@@ -186,8 +184,10 @@ fn http_catalog_uses_root_urls() {
         let (status, headers, body) = request(server.port, "GET", path);
         assert_eq!(status, 200, "{path}");
         assert!(headers.to_ascii_lowercase().contains("text/html"));
+        assert!(headers.to_ascii_lowercase().contains("no-store"), "{path}");
         let body = String::from_utf8(body).unwrap();
         assert!(body.contains(text), "{path}");
+        assert_navigation(&body, path);
         if path == "/indexupdate" {
             for endpoint in ["start", "stop", "status", "log"] {
                 assert!(body.contains(&format!("/indexupdate/{endpoint}")));
@@ -373,12 +373,13 @@ fn http_catalog_uses_root_urls() {
     );
     assert_eq!(status, 200);
     assert_eq!(body, fb2_cover.as_bytes());
-    let (status, _, body) = request(
+    let (status, headers, body) = request(
         server.port,
         "GET",
         "/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2/render",
     );
     assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("no-store"));
     let rendered = String::from_utf8(body).unwrap();
     assert!(rendered.contains("Example text"));
     assert!(rendered.contains("src=\"/render.js\""));
@@ -388,7 +389,9 @@ fn http_catalog_uses_root_urls() {
         "/common.js",
         "/jquery-3.8.0.min.js",
     ] {
-        assert_eq!(request(server.port, "GET", path).0, 200, "{path}");
+        let (status, headers, _) = request(server.port, "GET", path);
+        assert_eq!(status, 200, "{path}");
+        assert!(headers.to_ascii_lowercase().contains("no-store"), "{path}");
     }
     let (status, _, body) = request(server.port, "GET", "/indexupdate/info");
     assert_eq!(status, 200);

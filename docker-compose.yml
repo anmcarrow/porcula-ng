@@ -4,6 +4,9 @@ services:
       context: .
       args:
         PORCULA_DEV_REVISION: ${PORCULA_DEV_REVISION:-local}
+        PORCULA_BUILD_JOBS: ${PORCULA_BUILD_JOBS:-3}
+        PORCULA_RELEASE_LTO: ${PORCULA_RELEASE_LTO:-off}
+        PORCULA_RELEASE_CODEGEN_UNITS: ${PORCULA_RELEASE_CODEGEN_UNITS:-8}
     image: ${PORCULA_IMAGE:-porcula:local}
     command:
       - --index-dir

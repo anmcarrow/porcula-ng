@@ -45,5 +45,84 @@ function sort_by_prop(obj,prop) {
     });
 }
 
-$(document).ajaxStart(function () { $("#loading").show(); });
-$(document).ajaxStop(function () { $("#loading").hide(); });
+if (window.jQuery) {
+    jQuery(document).ajaxStart(function () { jQuery("#loading").show(); });
+    jQuery(document).ajaxStop(function () { jQuery("#loading").hide(); });
+}
+
+(function () {
+    var selector = 'button, a[href], input:not([type="hidden"]), select, textarea, label, [data-tooltip]';
+    var timer, target, tooltip;
+
+    function hide() {
+        clearTimeout(timer);
+        if (tooltip) tooltip.hidden = true;
+        if (target && tooltip) {
+            var ids = (target.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (id) {
+                return id && id !== tooltip.id;
+            });
+            if (ids.length) target.setAttribute("aria-describedby", ids.join(" "));
+            else target.removeAttribute("aria-describedby");
+        }
+        target = null;
+    }
+
+    function textFor(element) {
+        var title = element.getAttribute("title");
+        if (title) {
+            element._tooltipTitle = title;
+            element.removeAttribute("title");
+        }
+        var control = element.tagName === "LABEL" ? element.control : null;
+        var label = element.labels && element.labels.length ? element.labels[0].textContent : "";
+        var text = element.getAttribute("data-tooltip") || title || element._tooltipTitle ||
+            (control && (control.getAttribute("data-tooltip") || control.getAttribute("aria-label"))) ||
+            element.getAttribute("aria-label") || label || element.value || element.textContent;
+        text = (text || "").trim();
+        if (!text && element.querySelector("img[alt]")) text = element.querySelector("img[alt]").alt;
+        return text;
+    }
+
+    function schedule(element) {
+        hide();
+        var text = textFor(element);
+        if (!text) return;
+        target = element;
+        timer = setTimeout(function () {
+            if (!element.isConnected) { hide(); return; }
+            if (!tooltip) {
+                tooltip = document.createElement("div");
+                tooltip.id = "ui-tooltip";
+                tooltip.setAttribute("role", "tooltip");
+                document.body.appendChild(tooltip);
+            }
+            tooltip.textContent = text;
+            tooltip.hidden = false;
+            var ids = element.getAttribute("aria-describedby");
+            element.setAttribute("aria-describedby", ids ? ids + " " + tooltip.id : tooltip.id);
+            var rect = element.getBoundingClientRect();
+            var tip = tooltip.getBoundingClientRect();
+            var top = rect.bottom + 8;
+            if (top + tip.height > window.innerHeight) top = Math.max(8, rect.top - tip.height - 8);
+            tooltip.style.top = top + "px";
+            tooltip.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - tip.width - 8)) + "px";
+        }, 1000);
+    }
+
+    document.addEventListener("mouseover", function (event) {
+        var element = event.target.closest(selector);
+        if (element && (!event.relatedTarget || !element.contains(event.relatedTarget))) schedule(element);
+    });
+    document.addEventListener("mouseout", function (event) {
+        if (target && target.contains(event.target) && (!event.relatedTarget || !target.contains(event.relatedTarget))) hide();
+    });
+    document.addEventListener("focusin", function (event) {
+        var element = event.target.closest(selector);
+        if (element) schedule(element);
+    });
+    document.addEventListener("focusout", hide);
+    document.addEventListener("click", hide);
+    document.addEventListener("scroll", hide, true);
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape") hide(); });
+    window.addEventListener("resize", hide);
+})();
