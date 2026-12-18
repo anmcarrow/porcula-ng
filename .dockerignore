@@ -10,6 +10,8 @@ index*
 books
 *.log
 *.zip
+*.pem
+*.key
 .env
 .env.*
 !.env.example

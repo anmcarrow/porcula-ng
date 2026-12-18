@@ -2,7 +2,7 @@ services:
   app:
     build:
       context: .
-    image: porcula:local
+    image: ${PORCULA_IMAGE:-porcula:local}
     command:
       - --index-dir
       - /index
@@ -12,16 +12,16 @@ services:
       - --listen
       - 0.0.0.0:8083
     ports:
-      - "127.0.0.1:8083:8083"
+      - "127.0.0.1:${PORCULA_PORT:-8083}:8083"
     volumes:
-      - ${PORCULA_TEST_DATA_DIR:-./testing_data}:/books:ro
+      - test-data:/books:ro
       - index-data:/index
     restart: "no"
 
   indexer:
     profiles:
       - tools
-    image: porcula:local
+    image: ${PORCULA_IMAGE:-porcula:local}
     command:
       - --index-dir
       - /index
@@ -35,8 +35,22 @@ services:
       - --memory-size=256
       - --batch-size=128
     volumes:
-      - ${PORCULA_TEST_DATA_DIR:-./testing_data}:/books:ro
+      - test-data:/books:ro
       - index-data:/index
+
+  test-data-loader:
+    profiles:
+      - tools
+    image: ${PORCULA_IMAGE:-porcula:local}
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - chmod -R a+rX /books
+    volumes:
+      - test-data:/books
 
 volumes:
   index-data:
+  # Populate using the test-data-loader service and `docker compose cp`.
+  test-data:
