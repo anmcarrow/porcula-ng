@@ -88,17 +88,17 @@ static ASSETS: Lazy<HashMap<&'static str, Asset>> = Lazy::new(|| {
         },
     );
     m.insert(
-        "jqcloud-1.0.4.min.js",
+        "jqcloud-2.0.3.min.js",
         Asset {
             content_type: "application/javascript",
-            content: include_bytes!("../static/jqcloud-1.0.4.min.js"),
+            content: include_bytes!("../static/jqcloud-2.0.3.min.js"),
         },
     );
     m.insert(
-        "jquery-1.12.4.min.js",
+        "jquery-3.8.0.min.js",
         Asset {
             content_type: "application/javascript",
-            content: include_bytes!("../static/jquery-1.12.4.min.js"),
+            content: include_bytes!("../static/jquery-3.8.0.min.js"),
         },
     );
     m.insert(

@@ -1,0 +1,42 @@
+services:
+  app:
+    build:
+      context: .
+    image: porcula:local
+    command:
+      - --index-dir
+      - /index
+      - --books-dir
+      - /books
+      - server
+      - --listen
+      - 0.0.0.0:8083
+    ports:
+      - "127.0.0.1:8083:8083"
+    volumes:
+      - ${PORCULA_TEST_DATA_DIR:-./testing_data}:/books:ro
+      - index-data:/index
+    restart: "no"
+
+  indexer:
+    profiles:
+      - tools
+    image: porcula:local
+    command:
+      - --index-dir
+      - /index
+      - --books-dir
+      - /books
+      - index
+      - full
+      - --lang=any
+      - --stemmer=ru
+      - --index-threads=1
+      - --memory-size=256
+      - --batch-size=128
+    volumes:
+      - ${PORCULA_TEST_DATA_DIR:-./testing_data}:/books:ro
+      - index-data:/index
+
+volumes:
+  index-data:

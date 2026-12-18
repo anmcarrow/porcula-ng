@@ -7,7 +7,6 @@ use rouille::{Request, Response};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
-use std::io::prelude::*;
 use std::net::UdpSocket;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -727,6 +726,7 @@ fn opds_search_books(
                             name: a.to_owned(),
                             email: None,
                             uri: None,
+                            ..Default::default()
                         })
                         .collect::<Vec<Person>>(),
                 );

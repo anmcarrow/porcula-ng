@@ -640,7 +640,8 @@ impl BookReader {
         match orderby {
             OrderBy::Default => {
                 //order by score
-                let top_docs = searcher.search(query, &TopDocs::with_limit(limit + offset))?;
+                let top_docs = searcher
+                    .search(query, &TopDocs::with_limit(limit + offset).order_by_score())?;
                 for (_score, doc_address) in top_docs.iter().skip(offset) {
                     let retrieved_doc = searcher.doc(*doc_address)?;
                     docs.push(retrieved_doc);
@@ -649,7 +650,7 @@ impl BookReader {
             OrderBy::Random => {
                 //dummy sort: get top-N relevant docs, sort by random number and fetch [0..limit)
                 //offset is not applicable
-                let collector = TopDocs::with_limit(MAX_MATCHES_BEFORE_ORDERING);
+                let collector = TopDocs::with_limit(MAX_MATCHES_BEFORE_ORDERING).order_by_score();
                 let mut some_docs: Vec<TantivyDocument> = searcher
                     .search(query, &collector)?
                     .iter()
@@ -674,11 +675,12 @@ impl BookReader {
                 };
                 let collector =
                     TopDocs::with_limit(limit + offset).order_by_fast_field(sort_field, Order::Asc);
-                let sorted_docs: Vec<(u64, DocAddress)> = searcher.search(query, &collector)?;
+                let sorted_docs: Vec<(Option<u64>, DocAddress)> =
+                    searcher.search(query, &collector)?;
                 docs = sorted_docs
                     .iter()
                     .skip(offset)
-                    .map(|(_score, doc_address): &(u64, DocAddress)| searcher.doc(*doc_address))
+                    .map(|(_score, doc_address)| searcher.doc(*doc_address))
                     .filter_map(|x| x.ok())
                     .collect();
                 match orderby {

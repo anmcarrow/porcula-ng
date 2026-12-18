@@ -1,0 +1,16 @@
+.git
+.github
+.vscode
+.cargo
+.copilot
+docs
+testing_data
+target
+index*
+books
+*.log
+*.zip
+.env
+.env.*
+!.env.example
+**/*.rs.bk

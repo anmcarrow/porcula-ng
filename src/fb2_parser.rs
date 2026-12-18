@@ -1,11 +1,11 @@
 use crate::types::*;
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD as base64engine};
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
-use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::attributes::{Attribute, Attributes};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::QName;
+use quick_xml::{Reader, XmlVersion};
 use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
 use std::str;
@@ -38,7 +38,7 @@ fn get_attr_raw<'a>(name: &[u8], attrs: &'a mut Attributes) -> Option<Attribute<
 
 fn get_attr_string(name: &str, attrs: &mut Attributes, decoder: Decoder) -> Option<String> {
     match get_attr_raw(name.as_bytes(), attrs) {
-        Some(a) => match a.decode_and_unescape_value(decoder) {
+        Some(a) => match a.decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder) {
             Ok(x) => Some(x.to_string()),
             _ => None,
         },
@@ -227,16 +227,18 @@ impl BookFormat for Fb2BookFormat {
                                 for i in e.attributes().filter_map(|x| x.ok()) {
                                     match i.key.as_ref() {
                                         b"name" => {
-                                            if let Ok(name) =
-                                                i.decode_and_unescape_value(xml.decoder())
-                                            {
+                                            if let Ok(name) = i.decoded_and_normalized_value(
+                                                XmlVersion::Implicit1_0,
+                                                xml.decoder(),
+                                            ) {
                                                 sequence.push(name.to_string());
                                             }
                                         }
                                         b"number" => {
-                                            if let Ok(number) =
-                                                i.decode_and_unescape_value(xml.decoder())
-                                            {
+                                            if let Ok(number) = i.decoded_and_normalized_value(
+                                                XmlVersion::Implicit1_0,
+                                                xml.decoder(),
+                                            ) {
                                                 seqnum.push(
                                                     number.parse::<i64>().unwrap_or_default(),
                                                 );
@@ -758,7 +760,7 @@ impl BookFormat for Fb2BookFormat {
                     ));
                     for a in e.attributes().flatten() {
                         let v = a
-                            .decode_and_unescape_value(xml.decoder())
+                            .decoded_and_normalized_value(XmlVersion::Implicit1_0, xml.decoder())
                             .unwrap_or_default();
                         let txt = format!("{}={} ", String::from_utf8_lossy(a.key.as_ref()), v,);
                         res.push(Event::Text(BytesText::from_escaped(Cow::Owned(txt))));
