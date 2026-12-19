@@ -33,6 +33,13 @@ fn assert_navigation(html: &str, active: &str) {
     }
     assert!(html.contains(&format!("href=\"{active}\" aria-current=\"page\"")));
     assert_eq!(html.matches("aria-current=\"page\"").count(), 1);
+    assert_footer(html);
+}
+
+fn assert_footer(html: &str) {
+    assert!(html.contains("<footer class=\"site-footer\">"));
+    assert!(html.contains("href=\"https://github.com/anmcarrow/porcula-ng\""));
+    assert!(html.contains("href=\"https://www.apache.org/licenses/LICENSE-2.0\""));
 }
 
 fn request_with_headers(
@@ -386,6 +393,7 @@ fn http_catalog_uses_root_urls() {
     let (status, _, data) = request(server.port, "GET", &format!("{download}/render"));
     assert_eq!(status, 200);
     let html = String::from_utf8(data).unwrap();
+    assert_footer(&html);
     assert!(html.contains("Unusual searchable content."));
     assert!(!html.contains("alert('unsafe')"));
     assert!(!html.contains("example.invalid"));
@@ -562,6 +570,7 @@ fn http_catalog_uses_root_urls() {
     assert_eq!(status, 200);
     assert!(headers.to_ascii_lowercase().contains("no-store"));
     let rendered = String::from_utf8(body).unwrap();
+    assert_footer(&rendered);
     assert!(rendered.contains("Example text"));
     assert!(rendered.contains("src=\"/render.js\""));
     for path in [

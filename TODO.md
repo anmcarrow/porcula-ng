@@ -7,6 +7,22 @@
 - [ ] Add dark and light UI themes.
 - [ ] Share files locally through the system's native "Send file" or share dialog.
 
+## Performance and memory optimization
+
+- [ ] Skip unsupported ZIP entries before decompression; bound actual
+      decompressed sizes and handle limits, errors and resume markers safely.
+- [ ] Make indexing budgets container-aware, add byte-bounded backpressure,
+      and expose resource settings consistently to CLI, containers and the UI.
+- [ ] Bound search pagination and expensive request concurrency; reduce
+      response allocations while preserving UI, API and OPDS compatibility.
+- [ ] Optimize random ordering, format filtering and result counting without
+      changing results or requiring existing indexes to be rebuilt.
+- [ ] Avoid unused EPUB text/HTML output, bound cover decoding and evaluate
+      reuse of ZIP metadata for large archives.
+- [ ] Benchmark indexing, search and reading with representative data,
+      container limits and concurrency; add regression tests and document
+      resource settings and any compatibility or migration requirements.
+
 ## Archive source improvements
 
 ### Recursive archive discovery

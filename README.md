@@ -240,7 +240,7 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.4-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.5-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
@@ -256,6 +256,17 @@ Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
 can make a lot of grunting on your book-filled HDDs.
 
 ## Changelog
+
+### 0.7.5
+
+- Redesigned the web interface and reader, and added English, Ukrainian and
+  Russian interface languages.
+- Added EPUB indexing, search, downloads, browser reading and OPDS acquisition,
+  plus FB2 and EPUB search filters.
+- New indexes include all languages by default. Archives previously indexed
+  without EPUB support may require a full reindex, which clears the index.
+- Upgrading from 0.7.3 or earlier: `/porcula/*` URLs are no longer supported;
+  update clients and reverse-proxy rules to use root URLs.
 
 ### 0.7.4
 
