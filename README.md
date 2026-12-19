@@ -14,10 +14,10 @@ This version is regularly updated and tested on Docker/Podman on Linux and MacOS
 GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
 ## Who Porcula Is For
-- Tiny rack / miny rack homelab owners who prefer run a low-mem services on their boxes.
+- Tiny rack / mini rack homelab owners who prefer to run an hi-efficiency low-mem services on their small boxes.
 - Self-hosters with a huge (like, in TBs) private e-book catalogs.
 - Humble readers with OPDS-abled devices/apps like [CrossPoint](https://crosspointreader.com/) or [KOReader](https://koreader.rocks/).
-- People managing that prefer to have a big, fast and self-sufficient sources of knowledge somwhere around.
+- People that prefer to have a big, fast and self-sufficient sources of knowledge somewhere around.
 
 ## Features
 
