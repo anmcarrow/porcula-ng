@@ -279,8 +279,10 @@ table.list-result {
     width: 200px;
     height: 20px;
     text-align: center;
-    border: 1px dotted #777;
+    border: 1px dotted #82a7c0;
     border-radius: 8px;
+    background-color: #e4edf4;
+    z-index: 1;
 }
 
 #loading:after {
@@ -288,7 +290,7 @@ table.list-result {
     z-index: -1;
     margin: 0;
     animation: loading 4s linear infinite;
-    background-color: #ddd;
+    background-color: #598cad;
 }
 
 #loading, #loading::before, #loading::after {
@@ -708,6 +710,16 @@ body {
 }
 .body-content {
     padding: 0;
+}
+.site-footer {
+    margin-top: 2rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #d5e1e9;
+    color: #536e82;
+    font-size: 0.875rem;
+}
+.site-footer a {
+    color: inherit;
 }
 .visually-hidden {
     position: absolute;

@@ -18,6 +18,20 @@ img {
 #content {
     padding: 0 1rem;
 }
+.site-footer {
+    margin: 2rem 1rem 5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #b7cfdf;
+    color: #536e82;
+    font: 0.875rem/1.5 system-ui, sans-serif;
+}
+.site-footer a {
+    color: inherit;
+}
+body[data-theme="dark"] .site-footer {
+    border-color: #536e82;
+    color: #a9cbff;
+}
 #content img {
     display: block;
     box-sizing: border-box;

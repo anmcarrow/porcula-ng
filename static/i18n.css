@@ -1,6 +1,8 @@
 .language-panel {
+    /* Reserve space for two 25px options and their 3px gaps. */
+    --language-options-width: 56px;
     position: fixed;
-    right: 12px;
+    right: calc(12px + var(--language-options-width));
     bottom: 12px;
     z-index: 10;
     display: flex;
@@ -16,16 +18,24 @@
     box-shadow: 0 2px 8px rgba(38, 58, 77, 0.18);
     font: 600 0.875rem/1.2 system-ui, sans-serif;
 }
+.language-panel.is-open {
+    right: 12px;
+}
 .section-tabs .language-panel {
     position: relative;
     right: auto;
     bottom: auto;
     flex: 0 0 auto;
     margin-left: calc(30px - 8px);
+    margin-right: var(--language-options-width);
+}
+.section-tabs .language-panel.is-open {
+    margin-right: 0;
 }
 .language-selector {
-    position: relative;
     display: flex;
+    align-items: center;
+    gap: 3px;
 }
 .language-panel button {
     display: inline-flex;
@@ -45,28 +55,14 @@
     font: 16px/1 system-ui, sans-serif;
 }
 .language-menu {
-    position: absolute;
-    top: 50%;
-    right: calc(100% + 4px);
-    transform: translateY(-50%);
-    z-index: 1;
     display: flex;
     gap: 3px;
-    padding: 3px;
-    border: 1px solid #b5c8d7;
-    border-radius: 9999px;
-    background: #f8fbfd;
-    box-shadow: 0 2px 8px rgba(38, 58, 77, 0.18);
 }
 .language-menu[hidden] {
     display: none;
 }
-.language-menu.language-menu-above {
-    top: auto;
-    right: auto;
-    bottom: calc(100% + 4px);
-    left: 0;
-    transform: none;
+.language-menu button[hidden] {
+    display: none;
 }
 .language-menu button[aria-pressed="true"] {
     border-color: #39799f;

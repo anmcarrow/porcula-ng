@@ -102,6 +102,7 @@
             languageButton.setAttribute("data-tooltip", label);
             languageMenu.setAttribute("aria-label", t("language.open"));
             languageOrder.forEach(function (name) {
+                languageOptions[name].hidden = name === language;
                 languageOptions[name].setAttribute("aria-pressed", String(name === language));
             });
             themeButton.setAttribute("aria-label", t("theme.pending"));
@@ -129,17 +130,10 @@
     try { language = valid(window.localStorage.getItem(storageKey)); } catch (e) { /* Use English. */ }
     window.porculaI18n = {t: t, genre: genre, language: function () { return language; }, setLanguage: setLanguage, scan: scan};
 
-    function positionMenu() {
-        languageMenu.classList.remove("language-menu-above");
-        if (languageMenu.getBoundingClientRect().left < 8) {
-            languageMenu.classList.add("language-menu-above");
-        }
-    }
-
     function setMenuOpen(open) {
         languageMenu.hidden = !open;
         languageButton.setAttribute("aria-expanded", String(open));
-        if (open) positionMenu();
+        languageButton.closest(".language-panel").classList.toggle("is-open", open);
     }
 
     function init() {
@@ -194,9 +188,6 @@
                 setMenuOpen(false);
                 languageButton.focus();
             }
-        });
-        window.addEventListener("resize", function () {
-            if (!languageMenu.hidden) positionMenu();
         });
         apply();
         if (window.MutationObserver) {

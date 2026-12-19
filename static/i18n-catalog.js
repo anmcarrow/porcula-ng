@@ -149,7 +149,7 @@ window.PORCULA_MESSAGES = {
     "index.stop.tip": ["Stop the current indexing process", "Остановить текущую индексацию", "Зупинити поточне індексування"],
     "index.checking": ["[CHECKING STATUS…]", "[ПРОВЕРКА СОСТОЯНИЯ…]", "[ПЕРЕВІРКА СТАНУ…]"],
     "index.running": ["[INDEXING IN PROGRESS]", "[ИДЁТ ИНДЕКСАЦИЯ]", "[ТРИВАЄ ІНДЕКСУВАННЯ]"],
-    "index.idle": ["[INDEXING NOT RUNNING]", "[ИНДЕКСАЦИЯ НЕ ПРОИЗВОДИТСЯ]", "[ІНДЕКСУВАННЯ НЕ ВИКОНУЄТЬСЯ]"],
+    "index.idle": ["[INDEXING ISN'T RUNNING]", "[ИНДЕКСАЦИЯ НЕ ПРОИЗВОДИТСЯ]", "[ІНДЕКСУВАННЯ НЕ ВИКОНУЄТЬСЯ]"],
     "index.starting": ["[STARTING INDEXING…]", "[ЗАПУСК ИНДЕКСАЦИИ…]", "[ЗАПУСК ІНДЕКСУВАННЯ…]"],
     "index.stopping": ["[STOPPING INDEXING…]", "[ОСТАНОВКА ИНДЕКСАЦИИ…]", "[ЗУПИНКА ІНДЕКСУВАННЯ…]"],
     "index.finished": ["[INDEXING COMPLETED]", "[ИНДЕКСАЦИЯ ЗАВЕРШЕНА]", "[ІНДЕКСУВАННЯ ЗАВЕРШЕНО]"],
