@@ -15,7 +15,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use crate::cmd::*;
-use crate::fts::{BookMeta, OrderBy, QueryParams};
+use crate::fts::{BookMeta, FormatFilter, OrderBy, QueryParams};
 use crate::sort::LocalString;
 use crate::tr;
 
@@ -397,6 +397,10 @@ fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Re
 fn handler_search(req: &Request, fts: &BookReader) -> Response {
     match req.get_param("query") {
         Some(query) => {
+            let formats = match FormatFilter::parse(&req.get_param("formats").unwrap_or_default()) {
+                Ok(formats) => formats,
+                Err(error) => return Response::text(error).with_status_code(400),
+            };
             let limit: usize = req
                 .get_param("page_size")
                 .unwrap_or_default()
@@ -406,18 +410,21 @@ fn handler_search(req: &Request, fts: &BookReader) -> Response {
                 .get_param("page")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_default();
-            match fts.search_as_json(&QueryParams {
-                query: &query,
-                stemming: req.get_param("stemming").unwrap_or_default() == "1",
-                disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
-                orderby: req
-                    .get_param("order")
-                    .and_then(|s| OrderBy::from_str(&s).ok())
-                    .unwrap_or_default(),
-                limit,
-                offset: page * limit,
-                std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
-            }) {
+            match fts.search_as_json_filtered(
+                &QueryParams {
+                    query: &query,
+                    stemming: req.get_param("stemming").unwrap_or_default() == "1",
+                    disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
+                    orderby: req
+                        .get_param("order")
+                        .and_then(|s| OrderBy::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    limit,
+                    offset: page * limit,
+                    std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
+                },
+                formats,
+            ) {
                 Ok(json) => Response::from_data("application/json", json).with_no_cache(),
                 Err(e) => Response::text(e.to_string()).with_status_code(500),
             }
@@ -468,8 +475,14 @@ fn handler_render(
     let ext = file_extension(filename);
     match app.book_formats.get(&ext.as_ref()) {
         Some(book_format) => {
-            let raw = read_zipped_file(&app.books_path, zipfile, filename);
-            let (title, content) = book_format.render_to_html(&raw).unwrap(); //result is Vec<u8> but valid UTF-8
+            let raw = match read_zipped_file(&app.books_path, zipfile, filename) {
+                Ok(content) => content,
+                Err(response) => return response,
+            };
+            let (title, content) = match book_format.render_to_html(&raw) {
+                Ok(rendered) => rendered,
+                Err(error) => return Response::text(error).with_status_code(422),
+            };
             const TEMPLATE: &str = "render.html";
             const TEMPLATE_SIZE: usize = 1000; //approximate
             let template = Path::new(DEFAULT_ASSETS_DIR).join(TEMPLATE);
@@ -511,7 +524,10 @@ fn handler_render(
 fn handler_file(_req: &Request, app: &Application, zipfile: &str, filename: &str) -> Response {
     match app.book_formats.get(&file_extension(filename).as_ref()) {
         Some(book_format) => {
-            let content = read_zipped_file(&app.books_path, zipfile, filename);
+            let content = match read_zipped_file(&app.books_path, zipfile, filename) {
+                Ok(content) => content,
+                Err(response) => return response,
+            };
             Response::from_data(book_format.content_type(), content)
                 .with_public_cache(CACHE_IMMUTABLE)
         }
@@ -552,15 +568,29 @@ fn handler_opensearch_xml(req: &Request) -> Response {
     Response::from_data("application/opensearchdescription+xml", content)
 }
 
-pub fn read_zipped_file(books_path: &Path, zipfile: &str, filename: &str) -> Vec<u8> {
+fn read_zipped_file(books_path: &Path, zipfile: &str, filename: &str) -> Result<Vec<u8>, Response> {
     let zip_path = books_path.join(zipfile);
-    let reader = std::fs::File::open(zip_path).unwrap();
+    let reader = std::fs::File::open(zip_path).map_err(|_| Response::empty_404())?;
     let buffered = std::io::BufReader::new(reader);
-    let mut zip = zip::ZipArchive::new(buffered).unwrap();
-    let mut file = zip.by_name(filename).unwrap();
+    let mut zip = zip::ZipArchive::new(buffered).map_err(|_| Response::empty_404())?;
+    let mut file = zip.by_name(filename).map_err(|_| Response::empty_404())?;
+    let is_epub = file_extension(filename) == ".epub";
+    if is_epub && file.size() > crate::epub_parser::MAX_EPUB_SIZE {
+        return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
+    }
     let mut content = vec![];
-    file.read_to_end(&mut content).unwrap();
-    content
+    if is_epub {
+        file.take(crate::epub_parser::MAX_EPUB_SIZE + 1)
+            .read_to_end(&mut content)
+            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+        if content.len() as u64 > crate::epub_parser::MAX_EPUB_SIZE {
+            return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
+        }
+    } else {
+        file.read_to_end(&mut content)
+            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+    }
+    Ok(content)
 }
 
 fn atom_nav_mime_type() -> Option<&'static str> {
@@ -807,7 +837,11 @@ fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String,
         Link::new(
             &rel_url,
             "http://opds-spec.org/acquisition/open-access",
-            Some("application/fb2"),
+            Some(if file_extension(&book.filename) == ".epub" {
+                "application/epub+zip"
+            } else {
+                "application/fb2"
+            }),
         ),
     ];
     if book.has_cover {

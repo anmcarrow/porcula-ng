@@ -1,28 +1,82 @@
 .language-panel {
-    position: sticky;
-    bottom: 8px;
-    z-index: 4;
+    position: fixed;
+    right: 12px;
+    bottom: 12px;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     width: max-content;
-    margin: 8px 12px 8px auto;
-    font: 14px system-ui, sans-serif;
-}
-.language-panel select {
-    max-width: 100%;
-    padding: 0.4em 0.6em;
+    box-sizing: border-box;
+    height: 2.5em;
+    padding: 3px;
     border: 1px solid #b5c8d7;
-    border-radius: 0.5em;
-    color: #263a4d;
+    border-radius: 9999px;
     background: #f8fbfd;
+    box-shadow: 0 2px 8px rgba(38, 58, 77, 0.18);
+    font: 600 0.875rem/1.2 system-ui, sans-serif;
 }
-.language-panel select:focus-visible {
+.section-tabs .language-panel {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    flex: 0 0 auto;
+    margin-left: calc(30px - 8px);
+}
+.language-selector {
+    position: relative;
+    display: flex;
+}
+.language-panel button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 25px;
+    height: 25px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #b5c8d7;
+    border-radius: 50%;
+    color: #263a4d;
+    background: #fff;
+    font: 16px/1 system-ui, sans-serif;
+}
+.language-menu {
+    position: absolute;
+    top: 50%;
+    right: calc(100% + 4px);
+    transform: translateY(-50%);
+    z-index: 1;
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid #b5c8d7;
+    border-radius: 9999px;
+    background: #f8fbfd;
+    box-shadow: 0 2px 8px rgba(38, 58, 77, 0.18);
+}
+.language-menu[hidden] {
+    display: none;
+}
+.language-menu.language-menu-above {
+    top: auto;
+    right: auto;
+    bottom: calc(100% + 4px);
+    left: 0;
+    transform: none;
+}
+.language-menu button[aria-pressed="true"] {
+    border-color: #39799f;
+    background: #e4edf4;
+}
+.language-panel button:focus-visible {
     outline: 3px solid #285a91;
     outline-offset: 2px;
 }
-.reader-controls .language-panel {
-    position: static;
-    order: -1;
-    margin: 0;
-}
-@media (max-width: 480px) {
-    .reader-controls .language-panel select { width: 4.8em; }
+.language-panel .theme-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }

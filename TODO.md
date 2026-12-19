@@ -40,9 +40,27 @@
 - [ ] Test multiple sources, collisions, overlapping roots, missing or
       inaccessible sources, incremental indexing, retrieval and migration.
 
-## EPUB and MOBI support
+## Multilingual stemming
 
-- [ ] Research EPUB and MOBI variants and suitable libraries; define supported
+- [ ] Design `--stemmer=any` to support multiple language-specific stemmers,
+      independently of the `--lang` indexing filter. Define supported languages
+      and behavior for missing, mixed or unsupported language metadata.
+- [ ] Design query-language handling and index layout so word forms match
+      consistently across languages without silently treating `any` as an
+      unstemmed tokenizer. Evaluate relevance, false matches and resource cost.
+- [ ] Apply stemming consistently to titles, annotations and book text in
+      both query parsers, the web interface, CLI and OPDS; preserve exact
+      search and explicit single-language or `off` settings.
+- [ ] Make `any` the default for new indexes once implemented. Preserve saved
+      settings for existing indexes and document compatibility, migration and
+      any required full reindex before enabling it.
+- [ ] Update settings validation, UI and documentation; test multilingual and
+      mixed-language books and queries, fallback behavior, existing indexes
+      and search quality and performance.
+
+## MOBI support
+
+- [ ] Research MOBI variants and suitable libraries; define supported
       versions and explicit handling of DRM-protected or unsupported files.
 - [ ] Implement and register format handlers for books inside ZIP archives,
       extracting available metadata, language, annotations, covers and body
@@ -52,7 +70,7 @@
 - [ ] Bound resource use when parsing nested archives and malformed files;
       sanitize rendered content and control embedded and external resources.
 - [ ] Preserve FB2 behavior and existing indexes. Ensure archives previously
-      marked complete with ignored EPUB or MOBI files can be reprocessed;
+      marked complete with ignored MOBI files can be reprocessed;
       document the required reindexing and language-filter settings.
 - [ ] Add format, indexing and end-to-end tests for nested paths, mixed-format
       archives, metadata, search, downloads, reader rendering, malformed and

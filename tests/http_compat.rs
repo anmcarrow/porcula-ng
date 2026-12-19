@@ -66,6 +66,30 @@ fn request_with_headers(
     (status, headers, response[split + 4..].to_vec())
 }
 
+fn epub_fixture() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in [
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>"#,
+        ),
+        (
+            "OEBPS/book.opf",
+            r#"<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Unique EPUB</dc:title><dc:creator>Mary Shelley</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="c" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+        ),
+        (
+            "OEBPS/chapter.xhtml",
+            r#"<html><body><h1>Chapter One</h1><p>Unusual searchable content.</p><script>alert('unsafe')</script><img src="https://example.invalid/x" onerror="alert(1)"/></body></html>"#,
+        ),
+    ] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
 #[test]
 fn http_catalog_uses_root_urls() {
     let unique = SystemTime::now()
@@ -86,6 +110,7 @@ fn http_catalog_uses_root_urls() {
         STANDARD.encode(image.into_inner())
     );
     let archive = std::fs::File::create(books.join("books.zip")).unwrap();
+    let epub = epub_fixture();
     let mut zip = zip::ZipWriter::new(archive);
     zip.start_file(
         "folder/sub folder/book #1.fb2",
@@ -93,9 +118,18 @@ fn http_catalog_uses_root_urls() {
     )
     .unwrap();
     zip.write_all(fb2_cover.as_bytes()).unwrap();
-    zip.start_file("book #1.fb2", zip::write::SimpleFileOptions::default())
+    zip.start_file("book #1.FB2", zip::write::SimpleFileOptions::default())
         .unwrap();
     zip.write_all(fb2).unwrap();
+    zip.start_file(
+        "folder.fb2/book.epub",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(&epub).unwrap();
+    zip.start_file("broken.epub", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"not an epub").unwrap();
     zip.finish().unwrap();
 
     let binary = env!("CARGO_BIN_EXE_porcula");
@@ -280,6 +314,52 @@ fn http_catalog_uses_root_urls() {
     );
     let search: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(search["matches"].as_array().unwrap().len(), 2);
+    let filtered_query = "/search?query=Example%20Unique&disjunction=1";
+    for (formats, expected) in [("", 3), ("fb2", 2), ("epub", 1), ("fb2,epub", 3)] {
+        let (status, _, body) = request(
+            server.port,
+            "GET",
+            &format!("{filtered_query}&formats={formats}&page_size=1"),
+        );
+        assert_eq!(status, 200);
+        let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["total"], expected, "{formats}");
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+    }
+    let (_, _, first) = request(
+        server.port,
+        "GET",
+        &format!("{filtered_query}&formats=fb2&page_size=1&page=0&order=title"),
+    );
+    let (_, _, second) = request(
+        server.port,
+        "GET",
+        &format!("{filtered_query}&formats=fb2&page_size=1&page=1&order=title"),
+    );
+    let first: serde_json::Value = serde_json::from_slice(&first).unwrap();
+    let second: serde_json::Value = serde_json::from_slice(&second).unwrap();
+    assert_eq!(first["total"], 2);
+    assert_eq!(second["total"], 2);
+    assert_ne!(first["matches"][0]["facet"], second["matches"][0]["facet"]);
+    assert_eq!(
+        request(
+            server.port,
+            "GET",
+            &format!("{filtered_query}&formats=invalid")
+        )
+        .0,
+        400
+    );
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/search?query=Example&std_parser=1&formats=fb2",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["total"],
+        2
+    );
     let (status, _, body) = request(
         server.port,
         "GET",
@@ -288,6 +368,36 @@ fn http_catalog_uses_root_urls() {
     assert_eq!(status, 200);
     let stemmed: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(stemmed["matches"].as_array().unwrap().len(), 1);
+    let (status, _, body) = request(server.port, "GET", "/search?query=searchable");
+    assert_eq!(status, 200);
+    let epub_search: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(epub_search["total"], 1);
+    assert_eq!(epub_search["matches"][0]["title"][0], "Unique EPUB");
+    assert_eq!(epub_search["matches"][0]["author"][0], "Shelley Mary");
+    let download = "/book/books%2Ezip/folder%2Efb2%2Fbook%2Eepub";
+    let (status, headers, data) = request(server.port, "GET", download);
+    assert_eq!(status, 200);
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("application/epub+zip")
+    );
+    assert_eq!(data, epub);
+    let (status, _, data) = request(server.port, "GET", &format!("{download}/render"));
+    assert_eq!(status, 200);
+    let html = String::from_utf8(data).unwrap();
+    assert!(html.contains("Unusual searchable content."));
+    assert!(!html.contains("alert('unsafe')"));
+    assert!(!html.contains("example.invalid"));
+    assert_eq!(
+        request(server.port, "GET", "/book/books%2Ezip/broken%2Eepub/render").0,
+        422
+    );
+    let (status, _, data) = request(server.port, "GET", "/opds/search/title/Unique/0");
+    assert_eq!(status, 200);
+    let xml = String::from_utf8(data).unwrap();
+    assert!(xml.contains("application/epub+zip"));
+    assert!(xml.contains(download));
     let indexed_book = search["matches"]
         .as_array()
         .unwrap()
@@ -363,7 +473,7 @@ fn http_catalog_uses_root_urls() {
     let body = String::from_utf8(body).unwrap();
     let catalog = roxmltree::Document::parse(&body).unwrap();
     for (download, expected, has_cover) in [
-        ("/book/books%2Ezip/book%20%231%2Efb2", fb2.as_slice(), false),
+        ("/book/books%2Ezip/book%20%231%2EFB2", fb2.as_slice(), false),
         (
             "/book/books%2Ezip/folder%2Fsub%20folder%2Fbook%20%231%2Efb2",
             fb2_cover.as_bytes(),
@@ -421,7 +531,7 @@ fn http_catalog_uses_root_urls() {
         }
         if !has_cover {
             assert_eq!(
-                request(server.port, "GET", "/cover/books%2Ezip/book%20%231%2Efb2").0,
+                request(server.port, "GET", "/cover/books%2Ezip/book%20%231%2EFB2").0,
                 404
             );
             let (status, _, body) = request(server.port, "GET", &format!("{download}/cover"));

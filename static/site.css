@@ -914,11 +914,11 @@ a.list:visited:not([aria-current="page"]) {
     white-space: normal;
 }
 .detail-card .date, .detail-card .genre,
-.detail-card .lang, .detail-card .length {
+.detail-card .lang, .detail-card .length, .detail-card .format {
     font-size: 0.9em;
 }
 .detail-card .n.date, .detail-card .n.genre,
-.detail-card .n2.lang, .detail-card .n2.length {
+.detail-card .n2.lang, .detail-card .n2.length, .detail-card .n.format {
     font-weight: bold;
 }
 .detail-card .v-span.annotation {
@@ -1258,6 +1258,16 @@ tr.list .action a:visited {
     top: 2px;
 }
 .nav .result-controls .order.ordered {
+    border-color: #356e94;
+    color: #fff;
+    background: #376f96 linear-gradient(to bottom, #598cad, #326a91);
+}
+.format-filters {
+    display: inline-flex;
+    gap: 8px;
+    margin-left: 12px;
+}
+.nav .result-controls .format-filter[aria-pressed="true"] {
     border-color: #356e94;
     color: #fff;
     background: #376f96 linear-gradient(to bottom, #598cad, #326a91);

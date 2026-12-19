@@ -482,6 +482,17 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             process_book = false;
                         }
                         if process_book {
+                            if file_extension(&filename) == ".epub"
+                                && file.size() > crate::epub_parser::MAX_EPUB_SIZE
+                            {
+                                let message = "EPUB file size limit exceeded";
+                                emit_event(&events, "parse_error", serde_json::json!({
+                                    "archive": zipfile, "file": filename, "error": message
+                                }));
+                                error!("{}/{} -> {}", zipfile, filename, message);
+                                stats.error_count += 1;
+                                continue;
+                            }
                             let zt = Instant::now();
                             let mut data = Vec::with_capacity(file.size() as usize);
                             file.read_to_end(&mut data).unwrap();

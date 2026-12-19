@@ -5,6 +5,7 @@ use std::path::Path;
 #[macro_use]
 mod lazy_regex;
 mod assets;
+mod epub_parser;
 mod fb2_parser;
 mod fts;
 mod genre_map;
@@ -100,6 +101,7 @@ fn main() -> ProcessResult {
 
     let mut book_formats: BookFormats = HashMap::new();
     book_formats.insert(".fb2", Box::new(fb2_parser::Fb2BookFormat {}));
+    book_formats.insert(".epub", Box::new(epub_parser::EpubBookFormat {}));
 
     let app = Application {
         index_settings,

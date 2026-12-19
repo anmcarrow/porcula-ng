@@ -3,12 +3,18 @@
 
     var messages = window.PORCULA_MESSAGES || {};
     var names = ["en", "ru", "uk"];
+    var languageOrder = ["en", "uk", "ru"];
+    var languageFlags = {en: "🇬🇧", uk: "🇺🇦", ru: "🇷🇺"};
+    var languageNames = {en: "English", uk: "Українська", ru: "Русский"};
     var storageKey = "porcula_language";
     var language = "en";
     var sources = Object.create(null);
     var genreLabels = window.PORCULA_GENRE_LABELS || {};
     var observer;
-    var select;
+    var languageButton;
+    var languageMenu;
+    var languageOptions = {};
+    var themeButton;
 
     Object.keys(messages).forEach(function (key) {
         sources[messages[key][1]] = key;
@@ -89,9 +95,17 @@
 
     function apply() {
         document.documentElement.lang = language;
-        if (select) {
-            select.value = language;
-            select.setAttribute("aria-label", t("language.label"));
+        if (languageButton) {
+            var label = t("language.open") + ": " + languageNames[language];
+            languageButton.textContent = languageFlags[language];
+            languageButton.setAttribute("aria-label", label);
+            languageButton.setAttribute("data-tooltip", label);
+            languageMenu.setAttribute("aria-label", t("language.open"));
+            languageOrder.forEach(function (name) {
+                languageOptions[name].setAttribute("aria-pressed", String(name === language));
+            });
+            themeButton.setAttribute("aria-label", t("theme.pending"));
+            themeButton.setAttribute("data-tooltip", t("theme.pending"));
         }
         scan(document);
         document.dispatchEvent(new Event("porcula:languagechange"));
@@ -115,20 +129,75 @@
     try { language = valid(window.localStorage.getItem(storageKey)); } catch (e) { /* Use English. */ }
     window.porculaI18n = {t: t, genre: genre, language: function () { return language; }, setLanguage: setLanguage, scan: scan};
 
+    function positionMenu() {
+        languageMenu.classList.remove("language-menu-above");
+        if (languageMenu.getBoundingClientRect().left < 8) {
+            languageMenu.classList.add("language-menu-above");
+        }
+    }
+
+    function setMenuOpen(open) {
+        languageMenu.hidden = !open;
+        languageButton.setAttribute("aria-expanded", String(open));
+        if (open) positionMenu();
+    }
+
     function init() {
         var panel = document.createElement("div");
         panel.className = "language-panel";
-        select = document.createElement("select");
-        ["English", "Русский", "Українська"].forEach(function (label, i) {
-            var option = document.createElement("option");
-            option.value = names[i];
-            option.textContent = label;
-            select.appendChild(option);
+        var selector = document.createElement("div");
+        selector.className = "language-selector";
+        languageButton = document.createElement("button");
+        languageButton.type = "button";
+        languageButton.className = "language-button";
+        languageButton.setAttribute("aria-expanded", "false");
+        languageButton.setAttribute("aria-controls", "language-menu");
+        languageButton.addEventListener("click", function () {
+            setMenuOpen(languageMenu.hidden);
         });
-        select.addEventListener("change", function () { setLanguage(select.value, true); });
-        panel.appendChild(select);
-        var readerControls = document.querySelector(".reader-controls");
-        (readerControls || document.body).appendChild(panel);
+        languageMenu = document.createElement("div");
+        languageMenu.id = "language-menu";
+        languageMenu.className = "language-menu";
+        languageMenu.setAttribute("role", "group");
+        languageMenu.hidden = true;
+        languageOrder.forEach(function (name) {
+            var option = document.createElement("button");
+            option.type = "button";
+            option.textContent = languageFlags[name];
+            option.setAttribute("aria-label", languageNames[name]);
+            option.setAttribute("data-tooltip", languageNames[name]);
+            option.addEventListener("click", function () {
+                setMenuOpen(false);
+                setLanguage(name, true);
+                languageButton.focus();
+            });
+            languageOptions[name] = option;
+            languageMenu.appendChild(option);
+        });
+        selector.appendChild(languageButton);
+        selector.appendChild(languageMenu);
+        themeButton = document.createElement("button");
+        themeButton.type = "button";
+        themeButton.className = "theme-button";
+        themeButton.textContent = "☀️";
+        themeButton.disabled = true;
+        panel.appendChild(selector);
+        panel.appendChild(themeButton);
+        var tabs = document.querySelector(".section-tabs");
+        if (tabs) tabs.appendChild(panel);
+        else document.body.appendChild(panel);
+        document.addEventListener("click", function (event) {
+            if (!panel.contains(event.target) && !languageMenu.hidden) setMenuOpen(false);
+        });
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && !languageMenu.hidden) {
+                setMenuOpen(false);
+                languageButton.focus();
+            }
+        });
+        window.addEventListener("resize", function () {
+            if (!languageMenu.hidden) positionMenu();
+        });
         apply();
         if (window.MutationObserver) {
             observer = new MutationObserver(function (records) {

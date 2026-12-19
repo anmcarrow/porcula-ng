@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.5
+
+- Redesigned the web interface and improved search results, navigation, index
+  management and the browser reader.
+- Added English, Ukrainian and Russian interface translations, with English as
+  the default and a language switcher in the interface.
+- Added EPUB 2/3 indexing, search, download, browser reading and OPDS support,
+  alongside FB2. Encrypted EPUBs and unsupported spine formats are excluded.
+- Added the book format to search result details and independent FB2 and EPUB
+  filters, applied before sorting and pagination.
+- Changed the default language filter for new indexes to `any`; existing indexes
+  retain their saved settings.
+- Archives indexed before EPUB support may require a full reindex to include
+  previously skipped EPUBs. A full reindex clears the selected index.
+
 ## 0.7.4
 
 - Moved the web interface to `/` and changed the author, genre, keyword and

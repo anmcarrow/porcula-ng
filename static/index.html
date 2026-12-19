@@ -83,6 +83,10 @@
                     <button class="expand" type="button" aria-expanded="false" data-tooltip="Развернуть или свернуть все карточки">развернуть всё</button>
                     <button class="order" type="button" data-order="default" aria-label="Сортировать по релевантности" aria-pressed="true" data-tooltip="Сортировать по релевантности"><span class="sort-icon" aria-hidden="true">🤓</span></button>
                     <button class="order" type="button" data-order="random" aria-label="Случайная сортировка" aria-pressed="false" data-tooltip="Случайная сортировка"><span class="sort-icon" aria-hidden="true">🎲</span></button>
+                    <span class="format-filters">
+                        <button class="format-filter" type="button" data-format="fb2" aria-pressed="false" aria-label="Фильтр книг FB2" data-tooltip="Фильтр книг FB2">fb2</button>
+                        <button class="format-filter" type="button" data-format="epub" aria-pressed="false" aria-label="Фильтр книг EPUB" data-tooltip="Фильтр книг EPUB">epub</button>
+                    </span>
                 </span>
                 <label class="mobile-sort">Сортировка:
                     <select id="mobile_order" data-tooltip="Выбрать порядок результатов">
@@ -130,6 +134,7 @@
             page_size: 20,
             stemming: 0,
             disjunction: 0,
+            formats: "",
         };
         var index_info = null;
         var index_info_error = false;
@@ -187,6 +192,10 @@
         };
 
         function render_state() {
+            state.formats = ["fb2", "epub"].filter(function (format) {
+                return String(state.formats || "").split(",").indexOf(format) !== -1;
+            }).join(",");
+            syncFormatFilters();
             $("#query").val(state.query);
             $("#page").val(state.page+1);
             $("#page_size").val(state.page_size);
@@ -306,7 +315,7 @@
             q[0].selectionStart = q[0].selectionEnd = L.length+f.length;
         });
 
-        function search(append) {
+        function search(append, pushHistory) {
             if (activeSearch) activeSearch.abort();
             $("#res_wrapper").hide();
             $("#help").hide();
@@ -340,7 +349,7 @@
                 success: function (data) {
                     try {
                         render_result(data, append);
-                        if (is_query_changed) {
+                        if (is_query_changed || pushHistory) {
                             window.history.pushState(state, "", "?" + param);
                         } else {
                             window.history.replaceState(state, "", "?" + param);
@@ -418,6 +427,8 @@
                     }
                 }
                 if (filename=="WHOLE") continue;
+                var format_match = filename.match(/\.([^.\/]+)$/);
+                var book_format = format_match ? format_match[1].toUpperCase() : "";
                 var genre_label = formatGenres(genre);
                 var size_pct = Math.trunc(valz("length") / size100pct * 100 / 5) * 5;
                 if (size_pct > 100) size_pct = 100;
@@ -469,6 +480,7 @@
                     + (genre.length ? '<div class="n genre">Жанр</div><div class="v genre" data-genre-codes="' + esc(JSON.stringify(genre)) + '">' + esc(genre_label) + '</div>' : '')
                     //+ (ex("keyword") ? '<div class="n keyword">Ключевые слова</div><div class="v keyword">' + vale("keyword") + '</div>' : '')
                     + '<div class="n2 length">Длина</div><div class="v2 length">' + size_pretty(valz("length")) + '</div>'
+                    + '<div class="n format">Формат</div><div class="v format">' + esc(book_format) + '</div>'
                     + '<div class="v-span annotation">' + (annotation ? esc(annotation) : '<span data-i18n-key="book.no.annotation">Аннотация отсутствует.</span>') + '</div>'
                     + '</div></div></td></tr>'
                     ;
@@ -509,6 +521,27 @@
             $(".nav .expand").toggleClass("expanded", expanded).attr("aria-expanded", String(expanded))
                 .text(expanded ? "свернуть всё" : "развернуть всё");
         }
+
+        function syncFormatFilters() {
+            var selected = state.formats ? state.formats.split(",") : [];
+            $(".format-filter").each(function () {
+                $(this).attr("aria-pressed", String(selected.indexOf($(this).data("format")) !== -1));
+            });
+        }
+
+        $(".format-filter").click(function () {
+            var selected = state.formats ? state.formats.split(",") : [];
+            var format = $(this).data("format");
+            var index = selected.indexOf(format);
+            if (index === -1) selected.push(format);
+            else selected.splice(index, 1);
+            state.formats = ["fb2", "epub"].filter(function (value) {
+                return selected.indexOf(value) !== -1;
+            }).join(",");
+            state.page = 0;
+            syncFormatFilters();
+            search(false, true);
+        });
 
         $(".order").click(function () {
             state.order = $(this).data("order");
