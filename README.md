@@ -252,8 +252,8 @@ for release notes.
 ## License and name
 
 Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
-[pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a small application that
-can make a lot of noise on your disk.
+[pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a clumsy tiny entity that
+can make a lot of grunting on your book-filled HDDs.
 
 ## Changelog
 
