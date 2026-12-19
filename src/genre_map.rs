@@ -39,6 +39,7 @@ impl GenreMap {
                                 for c in codes {
                                     cp.insert(c.to_string(), primary.to_string());
                                 }
+
                                 //use translation as extra alias
                                 cp.insert(desc.to_lowercase(), primary.to_string());
                             }
@@ -81,6 +82,22 @@ impl GenreMap {
         match self.translation.get(code.as_str()) {
             Some(t) => t.to_string(),
             None => code,
+        }
+    }
+}
+
+#[test]
+fn display_labels_cover_the_builtin_genre_map() {
+    let labels: HashMap<String, [String; 2]> =
+        serde_json::from_slice(include_bytes!("../static/genre-labels.json")).unwrap();
+    for line in include_str!("../static/genre-map.txt").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((codes, _)) = line.split_once('=') {
+            let code = codes.trim_start_matches('/').split('+').next().unwrap();
+            let entry = labels.get(code).unwrap_or_else(|| panic!("missing {code}"));
+            assert!(entry.iter().all(|label| !label.is_empty()), "{code}");
         }
     }
 }

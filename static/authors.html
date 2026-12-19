@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Список авторов</title>
     <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
     <style>
         #letters .prefix.gauge {
             background-color: rgba(91, 150, 187, var(--count-opacity));
@@ -54,6 +55,7 @@
     <div id="loading" style="display:none"></div>
     <script src="jquery-3.8.0.min.js"></script>
     <script src="common.js"></script>
+    <script src="/i18n.js"></script>
     <script>
         var last_query = storage.getItem("last_query") || "";
         var query = "";

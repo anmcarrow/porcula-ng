@@ -76,7 +76,7 @@ fn http_catalog_uses_root_urls() {
     let books = dir.join("books");
     let index = dir.join("index");
     std::fs::create_dir_all(&books).unwrap();
-    let fb2 = br#"<?xml version="1.0" encoding="UTF-8"?><FictionBook><description><title-info><genre>sf</genre><author><first-name>Jane</first-name><last-name>Doe</last-name></author><book-title>Example Book</book-title><lang>en</lang></title-info></description><body><section><p>Example text</p></section></body></FictionBook>"#;
+    let fb2 = br#"<?xml version="1.0" encoding="UTF-8"?><FictionBook><description><title-info><genre>sf</genre><author><first-name>Jane</first-name><last-name>Doe</last-name></author><book-title>Example Book</book-title><lang>ru</lang></title-info></description><body><section><p>Example running text</p></section></body></FictionBook>"#;
     let mut image = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2, 2)
         .write_to(&mut image, image::ImageFormat::Png)
@@ -106,7 +106,6 @@ fn http_catalog_uses_root_urls() {
             "--index-dir",
             index.to_str().unwrap(),
             "index",
-            "--lang=en",
             "--stemmer=en",
             "--index-threads=1",
             "--memory-size=128",
@@ -142,6 +141,7 @@ fn http_catalog_uses_root_urls() {
             &format!("127.0.0.1:{port}"),
         ])
         .current_dir(&dir)
+        .env("LC_MESSAGES", "en_US.UTF-8")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -159,6 +159,9 @@ fn http_catalog_uses_root_urls() {
     let home = String::from_utf8(body).unwrap();
     assert_navigation(&home, "/");
     assert!(home.contains("/indexupdate/info"));
+    assert!(home.contains(
+        r#"<span class="search-toggle" style="display:none"><input type="checkbox" id="stemming""#
+    ));
     assert!(headers.to_ascii_lowercase().contains("no-store"));
     std::fs::write(server.dir.join("static/index.html"), "updated UI").unwrap();
     let (status, headers, body) =
@@ -175,6 +178,58 @@ fn http_catalog_uses_root_urls() {
             .unwrap()
             .contains("href=\"/indexupdate\"")
     );
+    for path in [
+        "/i18n.js",
+        "/i18n-catalog.js",
+        "/i18n.css",
+        "/genre-labels.json",
+    ] {
+        let (status, headers, body) = request(server.port, "GET", path);
+        assert_eq!(status, 200, "{path}");
+        assert!(headers.to_ascii_lowercase().contains("no-store"), "{path}");
+        assert!(!body.is_empty(), "{path}");
+    }
+    let catalog_path = server.dir.join("static/i18n-catalog.js");
+    std::fs::write(&catalog_path, "invalid catalogue").unwrap();
+    let (_, _, body) = request(server.port, "GET", "/i18n.js");
+    let script = String::from_utf8(body).unwrap();
+    assert!(script.contains("window.PORCULA_MESSAGES = "));
+    assert!(script.contains("window.PORCULA_GENRE_LABELS = "));
+    assert!(script.contains("window.porculaI18n"));
+    std::fs::write(
+        &catalog_path,
+        r#"window.PORCULA_MESSAGES = {"nav.search":["Look up","",""]};"#,
+    )
+    .unwrap();
+    let (_, _, body) = request(server.port, "GET", "/i18n.js");
+    let script = String::from_utf8(body).unwrap();
+    let json = script
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("window.PORCULA_MESSAGES = ")
+        .unwrap()
+        .strip_suffix(';')
+        .unwrap();
+    let merged: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        merged["nav.search"],
+        serde_json::json!(["Look up", "Поиск", "Пошук"])
+    );
+    std::fs::remove_file(catalog_path).unwrap();
+    let genre_labels_path = server.dir.join("static/genre-labels.json");
+    std::fs::write(&genre_labels_path, "invalid catalogue").unwrap();
+    let (_, _, body) = request(server.port, "GET", "/genre-labels.json");
+    let labels: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(labels["sf"][0], "Science fiction");
+    std::fs::write(&genre_labels_path, r#"{"sf":["Star fiction",""]}"#).unwrap();
+    let (_, _, body) = request(server.port, "GET", "/genre-labels.json");
+    let labels: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        labels["sf"],
+        serde_json::json!(["Star fiction", "Наукова фантастика"])
+    );
+    std::fs::remove_file(genre_labels_path).unwrap();
     for (path, text) in [
         ("/authors", "Список авторов"),
         ("/genres", "Cписок жанров"),
@@ -209,6 +264,13 @@ fn http_catalog_uses_root_urls() {
     let (status, _, body) = request(server.port, "GET", "/about");
     assert_eq!(status, 200);
     assert!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["version"].is_string());
+    let (status, _, body) = request(server.port, "GET", "/opds/genre/fiction");
+    assert_eq!(status, 200);
+    let feed = String::from_utf8(body).unwrap();
+    assert!(feed.contains("Science fiction"), "{feed}");
+    let (_, _, body) = request(server.port, "GET", "/genre/translation");
+    let translations: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(translations["sf"], "Научная фантастика");
     let (status, headers, body) = request(server.port, "GET", "/search?query=Example&page_size=5");
     assert_eq!(status, 200);
     assert!(
@@ -217,6 +279,15 @@ fn http_catalog_uses_root_urls() {
             .contains("cache-control: no-cache")
     );
     let search: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(search["matches"].as_array().unwrap().len(), 2);
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/search?query=runs&stemming=1&std_parser=1",
+    );
+    assert_eq!(status, 200);
+    let stemmed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(stemmed["matches"].as_array().unwrap().len(), 1);
     let indexed_book = search["matches"]
         .as_array()
         .unwrap()
@@ -417,6 +488,13 @@ fn http_catalog_uses_root_urls() {
     assert!(state["pid"].is_null());
     assert!(state["exit_code"].is_null());
     assert_eq!(state["log"], serde_json::json!([]));
+    let (status, headers, body) = request(server.port, "GET", "/indexupdate/events");
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("no-cache"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!([])
+    );
 
     let log_path = index.join("index.log");
     std::fs::write(&log_path, "one\ntwo").unwrap();
@@ -469,6 +547,16 @@ fn http_catalog_uses_root_urls() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let state = final_state.expect("index update did not finish");
+    let (status, _, body) = request(server.port, "GET", "/indexupdate/events");
+    assert_eq!(status, 200);
+    let events: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    assert!(events.iter().any(|event| event["code"] == "started"));
+    assert!(events.iter().any(|event| event["code"] == "settings"));
+    assert!(events.iter().any(|event| event["code"] == "archive_read"));
+    assert!(events.iter().any(|event| event["code"] == "finished"));
+    assert!(events.iter().any(|event| event["code"] == "summary"));
+    assert!(events.iter().any(|event| event["code"] == "sizes"));
+    assert!(events.iter().any(|event| event["code"] == "duration"));
     assert!(state["pid"].is_null());
     assert_eq!(
         state["exit_code"],

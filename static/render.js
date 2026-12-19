@@ -20,6 +20,9 @@ $("#reader-font, #reader-theme").change(function () {
 });
 
 $("#content table").wrap('<div class="table-scroll" tabindex="0" role="region" aria-label="Таблица с горизонтальной прокруткой"></div>');
+document.addEventListener("porcula:languagechange", function () {
+    $("#content .table-scroll").attr("aria-label", porculaI18n.t("reader.table"));
+});
 
 //word search
 if (params.has('find')) {

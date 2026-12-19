@@ -15,14 +15,28 @@ if (!Math.trunc) { //polyfill for old eBooks
     };
 }
 
-//certain olde browser have no localStorage and does not allow polyfill it
-var storage = window.localStorage ? window.localStorage : {
-    _data       : {},
-    setItem     : function(id, val) { return this._data[id] = String(val); },
-    getItem     : function(id) { return this._data.hasOwnProperty(id) ? this._data[id] : undefined; },
-    removeItem  : function(id) { return delete this._data[id]; },
-    clear       : function() { return this._data = {}; }
-};
+var storage = (function () {
+    var data = {}, local;
+    try { local = window.localStorage; } catch (e) { local = null; }
+    return {
+        setItem: function (id, value) {
+            data[id] = String(value);
+            try { if (local) local.setItem(id, value); } catch (e) { local = null; }
+        },
+        getItem: function (id) {
+            try { if (local) return local.getItem(id); } catch (e) { local = null; }
+            return Object.prototype.hasOwnProperty.call(data, id) ? data[id] : null;
+        },
+        removeItem: function (id) {
+            delete data[id];
+            try { if (local) local.removeItem(id); } catch (e) { local = null; }
+        },
+        clear: function () {
+            data = {};
+            try { if (local) local.clear(); } catch (e) { local = null; }
+        }
+    };
+})();
 
 function size_pretty(s) {
     if (s < 1024) { return s + ""; }
@@ -122,6 +136,7 @@ if (window.jQuery) {
     });
     document.addEventListener("focusout", hide);
     document.addEventListener("click", hide);
+    document.addEventListener("porcula:languagechange", hide);
     document.addEventListener("scroll", hide, true);
     document.addEventListener("keydown", function (event) { if (event.key === "Escape") hide(); });
     window.addEventListener("resize", hide);

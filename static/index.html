@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Книги</title>
     <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
     <link rel="search" type="application/opensearchdescription+xml" title="Porcula" href="opensearch"/>
 </head>
 <body>
@@ -33,7 +34,7 @@
                     <button type="button" id="f_body" data-field="body" data-tooltip="Добавить поиск по тексту">текст</button>
                 </span>
                 <span class="search-separator" aria-hidden="true">|</span>
-                <span class="search-toggle"><input type="checkbox" id="stemming" data-tooltip="Поиск слов без учёта склонения"><label for="stemming">во всех формах слова</label></span>
+                <span class="search-toggle" style="display:none"><input type="checkbox" id="stemming" data-tooltip="Поиск слов без учёта склонения"><label for="stemming">во всех формах слова</label></span>
                 <span class="search-toggle"><input type="checkbox" id="disjunction" data-tooltip="Поиск любого из указанных слов"><label for="disjunction">или</label></span>
                 <span class="page-size-control">
                     <label for="page_size">Строк на странице:</label>
@@ -119,6 +120,7 @@
 
     <script src="jquery-3.8.0.min.js"></script>
     <script src="common.js"></script>
+    <script src="/i18n.js"></script>
     <script>
         'use strict';
         var state = {
@@ -142,8 +144,9 @@
             index_info = data;
             $("#book_count").text(index_info.count);
             if (index_info.settings.stemmer=="off") {
-                $("#stemming").attr('checked', false);
-                $("#stemming").closest(".search-toggle").hide();
+                $("#stemming").prop('checked', false);
+            } else {
+                $("#stemming").closest(".search-toggle").show();
             }
             if (!index_info.settings.options.annotation) {
                 $("#f_annotation").hide();
@@ -154,10 +157,14 @@
             if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
         }).fail(function(){
             index_info_error = true;
+            $("#stemming").closest(".search-toggle").show();
             if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
         });
         $.when(
-            $.getJSON("genre/translation", function (data) { genre_translation = data; })
+            $.getJSON("genre/translation", function (data) {
+                genre_translation = data;
+                translateGenres();
+            })
         );
 
         //html reload: parse URL params -> state
@@ -189,7 +196,7 @@
             } catch (e) {
                 //ignore ONYX eBook browser error: 'undefined is not a function'
             }
-            document.title = "Книги: " + state.query;
+            document.title = porculaI18n.t("page.books") + ": " + state.query;
             search(false);
         }
 
@@ -338,7 +345,7 @@
                         } else {
                             window.history.replaceState(state, "", "?" + param);
                         }
-                        document.title = "Книги: " + state.query;
+                        document.title = porculaI18n.t("page.books") + ": " + state.query;
                     } catch (e) {
                         $("#search_status").text("Не удалось показать результаты.").show();
                         $("#error").text(e.message);
@@ -407,11 +414,11 @@
                     var m = facet[f].match(/\/genre\/([^\/]+)\/([^\/]+)/);
                     if (m) {
                         var code = m[2];
-                        genre.push( genre_translation[code] || code);
+                        genre.push({code: code, fallback: genre_translation[code] || code});
                     }
                 }
                 if (filename=="WHOLE") continue;
-                genre = genre.sort().join(", ");
+                var genre_label = formatGenres(genre);
                 var size_pct = Math.trunc(valz("length") / size100pct * 100 / 5) * 5;
                 if (size_pct > 100) size_pct = 100;
                 var tarr = r["title"];
@@ -459,10 +466,10 @@
                     + (ex("sequence") ? '<div class="n ms sequence">Серия</div><div class="v ms sequence">' + vale("sequence",", ") + " " + valz("seqnum") + '</div>' : '')
                     + (ex("date") ? '<div class="n date">Дата</div><div class="v date">' + vale("date"," / ") + '</div>' : '')
                     + '<div class="n2 lang">Язык</div><div class="v2 lang">' + vale("lang"," ← ") + '</div>'
-                    + (genre ? '<div class="n genre">Жанр</div><div class="v genre">' + genre + '</div>' : '')
+                    + (genre.length ? '<div class="n genre">Жанр</div><div class="v genre" data-genre-codes="' + esc(JSON.stringify(genre)) + '">' + esc(genre_label) + '</div>' : '')
                     //+ (ex("keyword") ? '<div class="n keyword">Ключевые слова</div><div class="v keyword">' + vale("keyword") + '</div>' : '')
                     + '<div class="n2 length">Длина</div><div class="v2 length">' + size_pretty(valz("length")) + '</div>'
-                    + '<div class="v-span annotation">' + (annotation ? esc(annotation) : 'Аннотация отсутствует.') + '</div>'
+                    + '<div class="v-span annotation">' + (annotation ? esc(annotation) : '<span data-i18n-key="book.no.annotation">Аннотация отсутствует.</span>') + '</div>'
                     + '</div></div></td></tr>'
                     ;
             }
@@ -643,11 +650,11 @@
             }
             var settings = index_info.settings;
             var options = settings.options;
-            var enabled = function (value) { return value ? "включено" : "выключено"; };
+            var enabled = function (value) { return porculaI18n.t(value ? "index.enabled" : "index.disabled"); };
             var rows = [
                 ["Книг", index_info.count],
-                ["Языки", settings.langs.map(function (lang) { return lang === "any" ? "все" : lang; }).join(", ")],
-                ["Стеммер", settings.stemmer === "off" ? "выключен" : settings.stemmer],
+                ["Языки", settings.langs.map(function (lang) { return lang === "any" ? porculaI18n.t("index.all") : lang; }).join(", ")],
+                ["Стеммер", settings.stemmer === "off" ? porculaI18n.t("index.stemmer.off") : settings.stemmer],
                 ["Каталог книг", settings.books_dir || "—"],
                 ["Индексирование текста", enabled(options.body)],
                 ["Индексирование форм слов", enabled(options.xbody)],
@@ -668,6 +675,21 @@
             if (open) renderIndexInfo();
             $details.prop("hidden", !open);
             $(this).attr("aria-expanded", String(open));
+        });
+        function formatGenres(genres) {
+            return genres.map(function (item) {
+                return porculaI18n.genre(item.code, genre_translation[item.code] || item.fallback);
+            }).sort().join(", ");
+        }
+        function translateGenres() {
+            $("#result .v.genre[data-genre-codes]").each(function () {
+                $(this).text(formatGenres(JSON.parse(this.getAttribute("data-genre-codes"))));
+            });
+        }
+        document.addEventListener("porcula:languagechange", function () {
+            document.title = porculaI18n.t("page.books") + ": " + state.query;
+            if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
+            translateGenres();
         });
 
     </script>

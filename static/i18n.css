@@ -1,0 +1,28 @@
+.language-panel {
+    position: sticky;
+    bottom: 8px;
+    z-index: 4;
+    width: max-content;
+    margin: 8px 12px 8px auto;
+    font: 14px system-ui, sans-serif;
+}
+.language-panel select {
+    max-width: 100%;
+    padding: 0.4em 0.6em;
+    border: 1px solid #b5c8d7;
+    border-radius: 0.5em;
+    color: #263a4d;
+    background: #f8fbfd;
+}
+.language-panel select:focus-visible {
+    outline: 3px solid #285a91;
+    outline-offset: 2px;
+}
+.reader-controls .language-panel {
+    position: static;
+    order: -1;
+    margin: 0;
+}
+@media (max-width: 480px) {
+    .reader-controls .language-panel select { width: 4.8em; }
+}

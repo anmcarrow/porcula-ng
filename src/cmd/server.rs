@@ -28,6 +28,7 @@ struct ServerState {
     app: Application,
     fts: BookReader,
     genre_map: GenreMap,
+    opds_genres: HashMap<String, String>,
     indexer_process: IndexerProcess,
 }
 
@@ -80,10 +81,12 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         Ok(x) => x,
         Err(e) => return ProcessResult::ConfigError(e),
     };
+    let opds_genres = opds_genre_labels(&genre_map.translation);
     let state = Arc::new(ServerState {
         app,
         fts,
         genre_map,
+        opds_genres,
         indexer_process: Arc::new(Mutex::new(None)),
     });
     let runtime = match tokio::runtime::Runtime::new() {
@@ -103,6 +106,20 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     }
 }
 
+fn opds_genre_labels(original: &HashMap<String, String>) -> HashMap<String, String> {
+    if *MESSAGE_LANG == "ru" {
+        return original.clone();
+    }
+    let labels = genre_labels();
+    original
+        .iter()
+        .map(|(code, fallback)| {
+            let label = labels.get(code).map_or(fallback, |entry| &entry[0]);
+            (code.clone(), label.clone())
+        })
+        .collect()
+}
+
 async fn serve_request(
     State(state): State<Arc<ServerState>>,
     request: axum::http::Request<Body>,
@@ -115,6 +132,81 @@ async fn serve_request(
             .with_status_code(500)
             .into_axum(),
     }
+}
+
+fn static_override(filename: &str) -> Option<Vec<u8>> {
+    let root = Path::new(DEFAULT_ASSETS_DIR).canonicalize().ok()?;
+    let file = root.join(filename).canonicalize().ok()?;
+    if !file.starts_with(root) {
+        return None;
+    }
+    std::fs::read(file).ok()
+}
+
+fn parse_ui_catalog(data: &[u8]) -> Option<HashMap<String, [String; 3]>> {
+    let text = std::str::from_utf8(data).ok()?.trim();
+    let json = text
+        .strip_prefix("window.PORCULA_MESSAGES = ")?
+        .trim()
+        .strip_suffix(';')?;
+    serde_json::from_str(json).ok()
+}
+
+fn genre_labels() -> HashMap<String, [String; 2]> {
+    let filename = "genre-labels.json";
+    let builtin = assets::get(filename).expect("Genre labels not found");
+    let mut labels: HashMap<String, [String; 2]> =
+        serde_json::from_slice(builtin.content).expect("Invalid built-in genre labels");
+    if let Some(local) = static_override(filename)
+        && let Ok(overrides) = serde_json::from_slice::<HashMap<String, [String; 2]>>(&local)
+    {
+        for (code, entry) in overrides {
+            if let Some(original) = labels.get_mut(&code) {
+                for (value, replacement) in original.iter_mut().zip(entry) {
+                    if !replacement.is_empty() {
+                        *value = replacement;
+                    }
+                }
+            } else if entry.iter().all(|value| !value.is_empty()) {
+                labels.insert(code, entry);
+            }
+        }
+    }
+    labels
+}
+
+fn localized_script() -> Vec<u8> {
+    let builtin = assets::get("i18n-catalog.js").expect("UI catalogue not found");
+    let mut messages = parse_ui_catalog(builtin.content).expect("Invalid built-in UI catalogue");
+    if let Some(local) = static_override("i18n-catalog.js")
+        && let Some(overrides) = parse_ui_catalog(&local)
+    {
+        for (key, entry) in overrides {
+            if let Some(original) = messages.get_mut(&key) {
+                for (value, replacement) in original.iter_mut().zip(entry) {
+                    if !replacement.is_empty() {
+                        *value = replacement;
+                    }
+                }
+            } else if entry.iter().all(|value| !value.is_empty()) {
+                messages.insert(key, entry);
+            }
+        }
+    }
+    let mut result = format!(
+        "window.PORCULA_MESSAGES = {};\nwindow.PORCULA_GENRE_LABELS = {};\n",
+        serde_json::to_string(&messages).expect("Could not serialize UI catalogue"),
+        serde_json::to_string(&genre_labels()).expect("Could not serialize genre labels")
+    )
+    .into_bytes();
+    let runtime = static_override("i18n.js").unwrap_or_else(|| {
+        assets::get("i18n.js")
+            .expect("UI localization runtime not found")
+            .content
+            .to_vec()
+    });
+    result.extend_from_slice(&runtime);
+    result
 }
 
 fn dispatch(request: &Request, state: &ServerState) -> Response {
@@ -131,6 +223,13 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
             _ if path.ends_with(".html") || path.ends_with(".htm") => "",
             _ => path.trim_start_matches('/'),
         };
+        if relative == "i18n.js" {
+            return Response::from_data("application/javascript", localized_script())
+                .with_no_cache();
+        }
+        if relative == "genre-labels.json" {
+            return Response::json(&genre_labels()).with_no_cache();
+        }
         if Path::new(relative)
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
@@ -191,29 +290,36 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     "default"
                 },
                 page,
-                &genres.translation,
+                &state.opds_genres,
                 fts,
             ),
             Err(_) => Response::empty_404(),
         },
-        ("GET", ["opds", "author"]) => opds_facet(req, "author", None, "Авторы", None, fts),
+        ("GET", ["opds", "author"]) => {
+            opds_facet(req, "author", None, tr!["Authors", "Авторы"], None, fts)
+        }
         ("GET", ["opds", "author", prefix]) => opds_facet(
             req,
             "author",
             Some(&decode_part(prefix)),
-            "Авторы",
+            tr!["Authors", "Авторы"],
             None,
             fts,
         ),
-        ("GET", ["opds", "genre"]) => {
-            opds_facet(req, "genre", None, "Жанры", Some(&genres.translation), fts)
-        }
+        ("GET", ["opds", "genre"]) => opds_facet(
+            req,
+            "genre",
+            None,
+            tr!["Genres", "Жанры"],
+            Some(&state.opds_genres),
+            fts,
+        ),
         ("GET", ["opds", "genre", prefix]) => opds_facet(
             req,
             "genre",
             Some(&decode_part(prefix)),
-            "Жанры",
-            Some(&genres.translation),
+            tr!["Genres", "Жанры"],
+            Some(&state.opds_genres),
             fts,
         ),
         ("GET", ["opds", kind @ ("author" | "genre"), prefix, name, page]) => {
@@ -227,13 +333,14 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     ),
                     "title",
                     page,
-                    &genres.translation,
+                    &state.opds_genres,
                     fts,
                 ),
                 Err(_) => Response::empty_404(),
             }
         }
         ("GET", ["indexupdate", "log"]) => get_index_log(req, app),
+        ("GET", ["indexupdate", "events"]) => get_index_events(app),
         ("GET", ["indexupdate", "status"]) => get_indexer_status(app, &state.indexer_process),
         ("POST", ["indexupdate", "start"]) => index_start(req, app, &state.indexer_process),
         ("POST", ["indexupdate", "stop"]) => index_stop(req, &state.indexer_process),
@@ -764,6 +871,31 @@ fn get_index_log(req: &Request, app: &Application) -> Response {
     }
 }
 
+fn get_index_events(app: &Application) -> Response {
+    let path = app.index_path.join("index.events.jsonl");
+    let events = match crate::log_reader::read(path, -1, 100) {
+        Ok(text) => text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| {
+                event.get("code").and_then(|code| code.as_str()).is_some()
+                    && event
+                        .get("params")
+                        .and_then(|params| params.as_object())
+                        .is_some()
+            })
+            .collect::<Vec<_>>(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            log::error!("Failed to read indexing events: {error}");
+            return Response::json(&serde_json::json!({"error": "Failed to read indexing events"}))
+                .with_status_code(500)
+                .with_no_cache();
+        }
+    };
+    Response::json(&events).with_no_cache()
+}
+
 fn process_state(child: &mut Option<Child>) -> ProcessState {
     let mut state = ProcessState::default();
     if let Some(child) = child {
@@ -833,6 +965,7 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
         .arg("--books-dir")
         .arg(&app.books_path)
         .arg("index")
+        .env("PORCULA_INDEX_EVENTS", "1")
         .stdout(stdout)
         .stderr(stderr)
         .spawn();

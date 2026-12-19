@@ -54,7 +54,10 @@ Point Porcula at a directory containing ZIP archives:
 porcula --books-dir /path/to/books index
 ```
 
-By default, the index includes Russian-language books and their full text.
+By default, a new index includes books in all languages (`--lang=any`) and
+their full text. Restrict indexing with `--lang` and one or more
+comma-separated language codes, such as `--lang=ru,en`. Books without a
+declared language are included even when a language filter is set.
 Indexing a large collection can take hours. The index is stored in `./index`
 unless `--index-dir` is specified.
 
@@ -70,7 +73,7 @@ porcula --books-dir /path/to/books index --body=off --xbody=off
 # Also omit annotations and covers.
 porcula --books-dir /path/to/books index --body=off --xbody=off --annotation=off --cover=off
 
-# Include books in multiple languages, or use --lang=any.
+# Restrict indexing to Russian and English books.
 porcula --books-dir /path/to/books index --lang=ru,en
 ```
 
@@ -78,6 +81,8 @@ Indexing can be interrupted with Ctrl+C and resumed with `porcula index`.
 The same command adds new archives using the saved index settings. To change
 index settings, use `porcula index full` with the new options. **A full
 reindex clears the selected index**; check the index path before running it.
+Existing indexes retain their saved language filters. For example, use
+`porcula index full --lang=any` to rebuild an existing index for all languages.
 
 ## Run
 

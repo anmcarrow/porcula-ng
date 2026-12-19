@@ -27,7 +27,7 @@ pub const INDEX_SETTINGS_FILE: &str = "porcula_index_settings.json";
 pub const CANCEL_LISTEN_ADDR: &str = "127.0.0.1:13086"; // internal UDP address, 'Porcula' => sum{ ascii_code*(2**index) } => 13086
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083"; // public TCP address
 pub const DEFAULT_QUERY_LIMIT: usize = 20;
-pub const DEFAULT_LANGUAGE: &str = "ru";
+pub const DEFAULT_LANGUAGE: &str = "any";
 pub const DEFAULT_ASSETS_DIR: &str = "static";
 pub const GENRE_MAP_FILENAME: &str = "genre-map.txt";
 const APP_VERSION: &str = env!("PORCULA_VERSION");
@@ -55,7 +55,7 @@ const APP_INFO: AppInfo = AppInfo {
 //language for user messages
 pub static MESSAGE_LANG: Lazy<String> = Lazy::new(|| {
     std::env::var("LC_MESSAGES")
-        .unwrap_or_else(|_| std::env::var("LANG").unwrap_or_else(|_| DEFAULT_LANGUAGE.to_string()))
+        .unwrap_or_else(|_| std::env::var("LANG").unwrap_or_else(|_| "en".to_string()))
         .chars()
         .take(2)
         .collect::<String>()
@@ -368,8 +368,7 @@ impl Application {
             "{}",
             tr!["Empty language list", "Пустой список языков"],
         );
-        let primary_lang = &self.index_settings.langs[0];
-        match BookReader::new(&self.index_path, primary_lang) {
+        match BookReader::new(&self.index_path, &self.index_settings.stemmer) {
             Ok(r) => Ok(r),
             Err(e) => Err(format!(
                 "{} '{}': {}\n{}",
@@ -415,6 +414,34 @@ pub fn file_extension(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_language_defaults_and_saved_settings() {
+        let dir = std::env::temp_dir().join(format!(
+            "porcula-settings-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let index_dir = dir.to_str().unwrap();
+        let args = AppArgs::try_parse_from(["porcula", "--index-dir", index_dir, "index"]).unwrap();
+        let mut settings = IndexSettings::load(&args).unwrap();
+        assert_eq!(settings.langs, ["any"]);
+
+        settings.langs = vec!["ru".into()];
+        settings.save(&dir).unwrap();
+        assert_eq!(IndexSettings::load(&args).unwrap().langs, ["ru"]);
+
+        let args =
+            AppArgs::try_parse_from(["porcula", "--index-dir", index_dir, "index", "--lang=en,ru"])
+                .unwrap();
+        assert_eq!(IndexSettings::load(&args).unwrap().langs, ["en", "ru"]);
+        std::fs::remove_file(dir.join(INDEX_SETTINGS_FILE)).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn cli_and_api_report_the_same_version() {

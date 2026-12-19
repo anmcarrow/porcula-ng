@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Cписок жанров</title>
     <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
 </head>
 <body>
     <nav class="section-tabs" aria-label="Разделы библиотеки">
@@ -68,6 +69,7 @@
     <div id="loading" style="display:none"></div>
     <script src="jquery-3.8.0.min.js"></script>
     <script src="common.js"></script>
+    <script src="/i18n.js"></script>
     <script>
         var last_query = storage.getItem("last_query") || "";
         var query = "";
@@ -100,10 +102,13 @@
                     if (!match) continue;
                     var code = match[1];
                     var t = translation[code] || code;
+                    var display = porculaI18n.genre(code, t);
                     facet[path] = {
                         v: v,
-                        t: t,
-                        k: code == 'misc' ? '' : t //sort key, 'misc' goes down
+                        t: display,
+                        code: code,
+                        fallback: t,
+                        k: code == 'misc' ? '' : display //sort key, 'misc' goes down
                     };
                 }
                 var ordered = sort_by_prop(facet,'k');
@@ -116,7 +121,7 @@
                     var pct = max ? Math.trunc((1 * v) / max * 100 / 5) * 5 : 0;
                     if (pct > 100) pct = 100;
                     var url = '/?query='+ encodeURIComponent('facet:"' + path + '" ' + query);
-                    tab += '<tr class="row" data-id="'+id+'" data-path="'+esc(path)+'"><td><button type="button" class="node collapsed" aria-expanded="false" aria-label="Раскрыть жанр">+</button></td><td class="L1"><a href="'+url+'" class="tdlink" data-tooltip="Найти книги этого жанра">'
+                    tab += '<tr class="row" data-id="'+id+'" data-path="'+esc(path)+'"><td><button type="button" class="node collapsed" aria-expanded="false" aria-label="Раскрыть жанр">+</button></td><td class="L1"><a href="'+url+'" class="tdlink" data-tooltip="Найти книги этого жанра" data-genre-code="'+esc(facet[path].code)+'" data-genre-fallback="'+esc(facet[path].fallback)+'">'
                         + esc(t) + '</a></td><td class="v gauge g' + pct + '" style="--count-share:' + pct + '%">' + v + '</td></tr>';
                     id += 1;
                 }
@@ -161,7 +166,7 @@
             var parent_id = parent_row.attr("data-id");
             var root = parent_row.attr("data-path");
             if (parent_row.hasClass("loaded")) {
-                $("tr.child.of"+parent_id).show();
+                filter_list();
                 return;
             }
             var grouped = {};
@@ -176,7 +181,7 @@
                     var code = match[1];
                     var t = translation[code] || code;
                     if (grouped[t] == undefined) {
-                        grouped[t] = { k: t, path_arr: [path], v: v };
+                        grouped[t] = { k: porculaI18n.genre(code, t), code: code, fallback: t, path_arr: [path], v: v };
                     }
                     else {
                         grouped[t].path_arr.push(path);
@@ -194,14 +199,15 @@
                     var t = ordered[i];
                     var v = grouped[t].v;
                     var path_arr = grouped[t].path_arr;
+                    var display = porculaI18n.genre(grouped[t].code, grouped[t].fallback);
                     var pct = max ? Math.trunc((1 * v) / max * 100 / 5) * 5 : 0;
                     if (pct > 100) pct = 100;
                     var url = '/?query=';
                     for (var j in path_arr) {
                         url += encodeURIComponent('facet:"' + path_arr[j] + '" ' + query);
                     }
-                    tab += '<tr class="row child of'+parent_id+'"><td></td><td class="L2"><a href="'+url+'" class="tdlink" data-tooltip="Найти книги этого жанра">'
-                        + esc(t) + '</a></td><td class="v gauge g' + pct + '" style="--count-share:' + pct + '%">' + v + '</td></tr>';
+                    tab += '<tr class="row child of'+parent_id+'"><td></td><td class="L2"><a href="'+url+'" class="tdlink" data-tooltip="Найти книги этого жанра" data-genre-code="'+esc(grouped[t].code)+'" data-genre-fallback="'+esc(grouped[t].fallback)+'">'
+                        + esc(display) + '</a></td><td class="v gauge g' + pct + '" style="--count-share:' + pct + '%">' + v + '</td></tr>';
                 }
                 parent_row.after(tab);
                 parent_row.addClass("loaded");
@@ -214,11 +220,52 @@
             try { re = new RegExp($("#substr").val(), 'i'); }
             catch (e) { $("#filter_error").text("Некорректное выражение фильтра."); return; }
             $("#filter_error").text("");
-            $(".row").hide().filter(function () {
-                return !!$('td:nth-of-type(2)', this).text().match(re);
-            }).show();
+            $(".row").each(function () {
+                var visible = !!$('td:nth-of-type(2)', this).text().match(re);
+                if ($(this).hasClass("child")) {
+                    var parentClass = this.className.match(/\bof(\d+)\b/);
+                    var parent = parentClass && $('.row[data-id="' + parentClass[1] + '"]');
+                    visible = visible && parent && parent.find(".node").attr("aria-expanded") === "true";
+                }
+                $(this).toggle(!!visible);
+            });
         }
         $("#substr").change(filter_list).keyup(filter_list);
+        function translate_genres() {
+            $(".list-result a[data-genre-code]").each(function () {
+                $(this).text(porculaI18n.genre(this.getAttribute("data-genre-code"), this.getAttribute("data-genre-fallback")));
+            });
+            sort_genres();
+            filter_list();
+        }
+        function sort_genres() {
+            var tbody = document.querySelector(".list-result tbody");
+            var rows = Array.prototype.slice.call(tbody.children);
+            var roots = rows.filter(function (row) { return !row.classList.contains("child"); });
+            function compare(a, b) {
+                return a.querySelector("a").textContent.localeCompare(b.querySelector("a").textContent, porculaI18n.language());
+            }
+            var groups = roots.map(function (root, index) {
+                var id = root.getAttribute("data-id");
+                var children = rows.filter(function (row) { return row.classList.contains("of" + id); });
+                children.sort(compare);
+                return {root: root, children: children, index: index};
+            });
+            groups.sort(function (a, b) {
+                var aMisc = a.root.querySelector("a").getAttribute("data-genre-code") === "misc";
+                var bMisc = b.root.querySelector("a").getAttribute("data-genre-code") === "misc";
+                return (aMisc - bMisc) || compare(a.root, b.root) || (a.index - b.index);
+            });
+            var ordered = [];
+            groups.forEach(function (group) { ordered.push(group.root); ordered.push.apply(ordered, group.children); });
+            if (ordered.every(function (row, index) { return rows[index] === row; })) return;
+            var focused = document.activeElement;
+            var x = window.scrollX, y = window.scrollY;
+            ordered.forEach(function (row) { tbody.appendChild(row); });
+            if (focused && document.activeElement !== focused && focused.focus) focused.focus({preventScroll: true});
+            window.scrollTo(x, y);
+        }
+        document.addEventListener("porcula:languagechange", translate_genres);
     </script>
 </body>
 </html>
