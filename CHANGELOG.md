@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.5
+
+- Redesigned the web interface and improved search results, navigation, index
+  management and the browser reader.
+- Added English, Ukrainian and Russian interface translations, with English as
+  the default and a language switcher in the interface.
+- Updated the loading indicator, application icons and page footers; added
+  links to the repository and license.
+- Added EPUB 2/3 indexing, search, download, browser reading and OPDS support,
+  alongside FB2. Encrypted EPUBs and unsupported spine formats are excluded.
+- Added the book format to search result details and independent FB2 and EPUB
+  filters, applied before sorting and pagination.
+- Changed the default language filter for new indexes to `any`; existing indexes
+  retain their saved settings.
+- Archives indexed before EPUB support may require a full reindex to include
+  previously skipped EPUBs. A full reindex clears the selected index.
+- **Upgrade from 0.7.3 or earlier:** `/porcula/*` URLs are no longer supported;
+  update clients and reverse-proxy rules to use root URLs as described in 0.7.4.
+
+## 0.7.4
+
+- Moved the web interface to `/` and changed the author, genre, keyword and
+  index-management pages to extensionless URLs.
+- Moved OPDS, OpenSearch, book and cover URLs to the root. **Breaking change:**
+  `/porcula/*` URLs are no longer supported; update clients and proxy rules.
+- Added `POST /indexupdate/start` and `GET /indexupdate/status` for incremental
+  indexing and status reporting with the last 10 log lines.
+- Moved the remaining index information and management endpoints from `/index/*`
+  to `/indexupdate/*`; old paths are no longer supported.
+- Prevented concurrent indexing starts and fixed log-tail handling for files
+  without a final newline.
+
 ## 0.7.3
 
 - Replaced Rouille with Axum and removed unmaintained HTTP dependencies.

@@ -1,127 +1,734 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8" />
-    <title>Индексация книг</title>
-    <style>
-        * { 
-            -moz-box-sizing: border-box;
-            -webkit-box-sizing: border-box;
-            box-sizing: border-box; 
-        }
-        body {
-            margin: auto;
-            padding: 5px 5px 20px 5px;
-            font: 12pt Arial;
-            color: #222;
-            background-color: #fefefe;
-        }
-        #page { width:3em; }
-        #page_size { width:3em; }
-        #log_content { font:8pt monospace; border:1px inset; }
-        .process key { display:table-cell; width:6em; height:3ex; text-align:right; padding-right:1ex; }
-        .process val { display:table-cell; width:4em; height:3ex; border:2px solid #888; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Книги</title>
+    <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
+    <link rel="search" type="application/opensearchdescription+xml" title="Porcula" href="opensearch"/>
 </head>
 <body>
-    <div id="ctl">
-        <input id="start" type="button" value="Запустить индексацию"/>
-        <input id="stop" type="button" value="Прервать" disabled/>
-    </div>
-    <div id="msg"> </div>
-    <div id="log">
-        <h2>Журнал</h2>
-        <div id="log_nav">
-            <label>страница:<input id="page" type="number" maxlength="5" value="-1"/></label>
-            <label>строк:<input id="page_size" type="number" maxlength="5" min="10" step="10" value="30"/></label>
-            <label>следовать<input id="follow" type="checkbox" checked></label>
-            <input id="refresh" type="button" value="обновить"/></label>
+    <nav class="section-tabs" aria-label="Разделы библиотеки">
+        <a class="list" href="/" aria-current="page" data-tooltip="Поиск книг">Поиск</a>
+        <a class="list" href="/genres" data-tooltip="Просмотреть жанры">Жанры</a>
+        <a class="list" href="/authors" data-tooltip="Просмотреть авторов">Авторы</a>
+        <a class="list" href="/keywords" data-tooltip="Просмотреть ключевые слова">Ключевые слова</a>
+        <a class="list" href="/indexupdate" data-tooltip="Управление индексацией">Индексация</a>
+    </nav>
+    <div class="container body-content">
+        <div id="filter">
+            <div class="search-line">
+            <button id="show_help" type="button" aria-controls="help" aria-expanded="false" aria-label="Показать или скрыть справку по поиску и клавиатурным сокращениям" data-tooltip="Показать или скрыть справку по поиску и клавиатурным сокращениям">📘</button>
+            <input id="query" name="query" type="text" maxlength="1000" value="" aria-label="Поиск книг" data-tooltip="Введите поисковый запрос" />
+            <button id="search" data-tooltip="Найти книги по запросу">Искать</button>
+            </div>
+            <div id="extra_tools">
+                <span class="book-count-block"><strong>Всего книг:</strong> <button type="button" id="book_count" aria-controls="index_info_details" aria-expanded="false" title="Показать сведения об индексе">—</button></span>
+                <span class="at_field">
+                    <button type="button" data-field="title" data-tooltip="Добавить поиск по названию">название</button>
+                    <button type="button" data-field="author" data-tooltip="Добавить поиск по автору">автор</button>
+                    <button type="button" data-field="translator" data-tooltip="Добавить поиск по переводчику">перевод</button>
+                    <button type="button" data-field="sequence" data-tooltip="Добавить поиск по серии">серия</button>
+                    <button type="button" id="f_annotation" data-field="annotation" data-tooltip="Добавить поиск по аннотации">аннотация</button>
+                    <button type="button" id="f_body" data-field="body" data-tooltip="Добавить поиск по тексту">текст</button>
+                </span>
+                <span class="search-separator" aria-hidden="true">|</span>
+                <span class="search-toggle" style="display:none"><input type="checkbox" id="stemming" data-tooltip="Поиск слов без учёта склонения"><label for="stemming">во всех формах слова</label></span>
+                <span class="search-toggle"><input type="checkbox" id="disjunction" data-tooltip="Поиск любого из указанных слов"><label for="disjunction">или</label></span>
+                <span class="page-size-control">
+                    <label for="page_size">Строк на странице:</label>
+                    <select id="page_size" data-tooltip="Количество книг на странице">
+                        <option value="20">20</option>
+                        <option value="100">100</option>
+                        <option value="1000">1000</option>
+                    </select>
+                </span>
+            </div>
+            <section id="index_info_details" aria-label="Сведения об индексе" aria-live="polite" hidden></section>
         </div>
-        <pre id="log_content"></pre>
-        <div class="process">
-            <key>Process ID</key><val id="pid">1</val>
-            <key>Exit code</key><val id="exit_code"></val>
+        <div id="help" style="display:none">
+            <strong>Синтаксис запросов:</strong>
+            <ul class="itemizedlist" type="disc">
+                <li class="listitem"><p>поиск по полям: </p><pre class="programlisting">title:hello AND body:world</pre></li>
+                <li class="listitem"><p>оператор И (=нет галки "ИЛИ"): </p><pre class="programlisting">hello world</pre></li>
+                <li class="listitem"><p>оператор ИЛИ (=есть галка "ИЛИ"): </p><pre class="programlisting">hello world</pre></li>
+                <li class="listitem"><p>оператор НЕ:</p><pre class="programlisting">hello -world или title:hello -title:world</pre></li>
+                <li class="listitem"><p>поиск фразы: </p><pre class="programlisting">"hello world" или title:"hello world"</pre></li>
+                <li class="listitem"><p>поиск фразы с пропущенными словами: </p><pre class="programlisting">"hello world"~3</pre></li>
+                <li class="listitem"><p>поиск по регулярному выражению (медленный!): </p><pre class="programlisting">title:hell.*</pre></li>
+                <li class="listitem"><p>нечёткий поиск (одна опечатка, медленно!): </p><pre class="programlisting">title:helo~</pre></li>
+                <li class="listitem"><p>нечёткий поиск (несколько опечаток, медленно!): </p><pre class="programlisting">title:helo~2</pre></li>
+            </ul>
+            <strong class="shortcuts-heading">Клавиатурные сокращения при чтении в браузере:</strong>
+            <table class="shortcut_table">
+                <tr><td><span class="shortcut">T</span></td><td>Показать/скрыть оглавление</td></tr>
+                <tr><td><span class="shortcut">0</span></td><td>Показать/скрыть список искомых слов</td></tr>
+                <tr><td><span class="shortcut">1</span>..<span class="shortcut">9</span></td><td>Поиск слова по тексту</td></tr>
+                <tr><td><span class="shortcut">B</span></td><td>Добавить/удалить закладку</td></tr>
+                <tr><td><span class="shortcut">P</span></td><td>Предыдущая закладка</td></tr>
+                <tr><td><span class="shortcut">N</span></td><td>Следующая закладка</td></tr>
+                <tr><td><span class="shortcut">Alt+1</span>..<span class="shortcut">Alt+9</span><td>Переход к закладке</td></tr>
+            </table>
         </div>
+
+        <p id="search_status" role="status" aria-live="polite" style="display:none"></p>
+        <main id="res_wrapper" class="body-content content-card" style="display:none">
+            <div class="nav top">
+                <button class="prev" aria-label="Предыдущая страница">◀</button>
+                <button class="next" aria-label="Следующая страница">▶</button>
+                <span>Страница: <span id="page"></span></span>
+                <span>Книг: <span id="total"></span></span>
+                <span class="result-controls">
+                    <button class="expand" type="button" aria-expanded="false" data-tooltip="Развернуть или свернуть все карточки">развернуть всё</button>
+                    <button class="order" type="button" data-order="default" aria-label="Сортировать по релевантности" aria-pressed="true" data-tooltip="Сортировать по релевантности"><span class="sort-icon" aria-hidden="true">🤓</span></button>
+                    <button class="order" type="button" data-order="random" aria-label="Случайная сортировка" aria-pressed="false" data-tooltip="Случайная сортировка"><span class="sort-icon" aria-hidden="true">🎲</span></button>
+                    <span class="format-filters">
+                        <button class="format-filter" type="button" data-format="fb2" aria-pressed="false" aria-label="Фильтр книг FB2" data-tooltip="Фильтр книг FB2">fb2</button>
+                        <button class="format-filter" type="button" data-format="epub" aria-pressed="false" aria-label="Фильтр книг EPUB" data-tooltip="Фильтр книг EPUB">epub</button>
+                    </span>
+                </span>
+                <label class="mobile-sort">Сортировка:
+                    <select id="mobile_order" data-tooltip="Выбрать порядок результатов">
+                        <option value="default">по релевантности</option>
+                        <option value="random">случайная</option>
+                        <option value="title">по названию</option>
+                        <option value="author">по автору</option>
+                        <option value="translator">по переводчику</option>
+                        <option value="sequence">по серии</option>
+                    </select>
+                </label>
+                <span id="limit_warning">пропущена часть результатов, уточните запрос</span>
+            </div>
+            <table id="result">
+                <thead>
+                    <tr>
+                        <th class="actions-heading" scope="col"><span class="visually-hidden">Действия</span></th>
+                        <th class="actions-spacer" aria-hidden="true"></th>
+                        <th class="title order" data-order="title"><button class="sort-button" data-tooltip="Сортировать по названию">Название</button></th>
+                        <th class="author order" data-order="author"><button class="sort-button" data-tooltip="Сортировать по автору">Автор</button></th>
+                        <th class="translator order mh" data-order="translator"><button class="sort-button" data-tooltip="Сортировать по переводчику">Перевод</button></th>
+                        <th class="sequence order mh" data-order="sequence"><button class="sort-button" data-tooltip="Сортировать по серии">Серия</button></th>
+                        <th class="seqnum order mh" data-order="sequence"><button class="sort-button" aria-label="Сортировать по серии" data-tooltip="Сортировать по серии">№</button></th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+            <div id="error" role="alert"></div>
+            <div class="nav bottom">
+                <button class="next bottom" data-tooltip="Добавить следующую страницу результатов">далее...</button>
+            </div>
+        </main>
     </div>
-</body>
-</html>
-<script>
-    const FOLLOW_INTERVAL = 5*1000;
-    const STOP_TIMEOUT = 3*1000;
-    const $ = s => document.querySelector(s);
-    let $msg = $("#msg");
-    let $page = $("#page");
-    let $page_size = $("#page_size");
-    let $follow = $("#follow");
-    let $log_content = $("#log_content");
-    let $start = $("#start");
-    let $stop = $("#stop");
+    <footer class="site-footer">
+        <a href="https://github.com/anmcarrow/porcula-ng">GitHub</a> ·
+        <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>
+    </footer>
+    <div id="loading" style="display:none"></div>
 
-    document.addEventListener('error', e => $msg.textContent = e );
+    <script src="jquery-3.8.0.min.js"></script>
+    <script src="common.js"></script>
+    <script src="/i18n.js"></script>
+    <script>
+        'use strict';
+        var state = {
+            query: "",
+            order: "default",
+            page: 0,
+            page_size: 20,
+            stemming: 0,
+            disjunction: 0,
+            formats: "",
+        };
+        var index_info = null;
+        var index_info_error = false;
+        var size100pct = 5000000;
+        var last_page = 0;
+        var genre_translation = {};
+        var ebook = is_ebook();
+        var activeSearch = null;
 
-    $("#refresh").onclick = read_log;
-    $start.onclick = e => {
-        $start.disabled = true;
-        $follow.checked = true;
-        $page.valueAsNumber = -1;
-        setTimeout(follow, FOLLOW_INTERVAL);
-        fetch_state("index/start",{method:"POST"});
-    };
-    $stop.onclick = e => {
-        $start.disabled = true;
-        $stop.disabled = true;
-        setTimeout(after_stop, STOP_TIMEOUT);
-        fetch_state("index/stop",{method:"POST"});
-    };
+        //load index metadata
+        $.getJSON("/indexupdate/info").done(function(data){
+            index_info = data;
+            $("#book_count").text(index_info.count);
+            if (index_info.settings.stemmer=="off") {
+                $("#stemming").prop('checked', false);
+            } else {
+                $("#stemming").closest(".search-toggle").show();
+            }
+            if (!index_info.settings.options.annotation) {
+                $("#f_annotation").hide();
+            }
+            if (!index_info.settings.options.body) {
+                $("#f_body").hide();
+            }
+            if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
+        }).fail(function(){
+            index_info_error = true;
+            $("#stemming").closest(".search-toggle").show();
+            if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
+        });
+        $.when(
+            $.getJSON("genre/translation", function (data) {
+                genre_translation = data;
+                translateGenres();
+            })
+        );
 
-    function read_log() {
-        let page = $page.valueAsNumber;
-        let page_size = $page_size.valueAsNumber;
-        fetch(`index/log?page=${page}&page_size=${page_size}`)
-            .then(res=>{
-                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
-                return res.text();
-            }).then(res=>{
-                $log_content.textContent = res;
-            });
-        fetch_state("index/state");    
-    }
+        //html reload: parse URL params -> state
+         window.onload = function(e) {
+            var params = window.location.search.substring(1).split('&');
+            for(var i=0; i<params.length; i++) {
+                var p = params[i].split('=',2);
+                state[p[0]] = (p.length==1) ? '' : decodeURIComponent(p[1].replace(/\+/g, ' '));
+            }
+            state.page = parseInt(state.page, 10);
+            state.page_size = parseInt(state.page_size, 10);
+            render_state();
+        };
+        //history back/forward
+        window.onpopstate = function(e) {
+            if (e.state) {
+                state = Object.assign(state, e.state);
+                render_state();
+            }
+        };
 
-    function fetch_state(url, opts) {
-        fetch(url,opts)
-            .then(res=>{
-                if (!res.ok) throw new Error(`ERROR ${res.status} ${res.statusText}`);
-                return res.json();
-            }).then(res=>{
-                $("#pid").textContent = res.id;
-                $("#exit_code").textContent = res.code;
-                let running = res.id!=null;
-                $start.disabled = running;
-                $stop.disabled = !running;
-                if (!running && $follow.checked) {
-                    $follow.checked = false;
+        function render_state() {
+            state.formats = ["fb2", "epub"].filter(function (format) {
+                return String(state.formats || "").split(",").indexOf(format) !== -1;
+            }).join(",");
+            syncFormatFilters();
+            $("#query").val(state.query);
+            $("#page").val(state.page+1);
+            $("#page_size").val(state.page_size);
+            try {
+                $('#stemming').prop('checked',state.stemming=="1");
+                $('#disjunction').prop('checked',state.disjunction=="1");
+            } catch (e) {
+                //ignore ONYX eBook browser error: 'undefined is not a function'
+            }
+            document.title = porculaI18n.t("page.books") + ": " + state.query;
+            search(false);
+        }
+
+
+        $("#search").click(function(){
+            state.page = 0;
+            search();
+        });
+        $("#query").change(function () {
+            state.page = 0;
+        });
+
+        $("#page_size").change(function () {
+            state.page_size = +$("#page_size").val();
+            state.page = 0;
+        });
+
+        $(".prev").click(go_prev_page);
+        $(".next").click(function(){ go_next_page($(this).hasClass("bottom")) });
+
+        function go_prev_page() {
+            if (state.page > 0) { state.page-=1; } else { state.page = 0; }
+            search(false);
+        }
+        function go_next_page(append) {
+            if (state.page < last_page) { state.page += 1; }  else { state.page = last_page; }
+            search(append);
+        }
+        function go_first_page() {
+            state.page = 0;
+            search(false);
+        }
+        function go_last_page() {
+            state.page = last_page;
+            search(false);
+        }
+        function dec_page_size() {
+            var skip = state.page * state.page_size;
+            if (state.page_size == 20) { state.page_size = 20; }
+            else if (state.page_size == 100) { state.page_size = 20; }
+            else if (state.page_size == 1000) { state.page_size = 100; }
+            $("#page_size").val(state.page_size);
+            state.page = Math.trunc(skip / state.page_size);
+            search(false);
+        }
+        function inc_page_size() {
+            var skip = state.page * state.page_size;
+            if (state.page_size == 20) { state.page_size = 100; }
+            else if (state.page_size == 100) { state.page_size = 1000; }
+            else if (state.page_size == 1000) { state.page_size = 1000; }
+            $("#page_size").val(state.page_size);
+            state.page = Math.trunc(skip / state.page_size);
+            search(false);
+        }
+
+        function count_re(s,re) {
+            var m = s.match(re); //default
+            return m==null ? 0 : m.length;
+        }
+
+        $(".at_field button").click(function () {
+            // insert/replace field name
+            var f = $(this).data("field") + ':';
+            var q = $("#query");
+            var v = q.val();
+            var i = q[0].selectionEnd; //cursor position
+            var j = i;
+            var L = i > 0 ? v.substring(0, i) : "";
+            var R = i < v.length ? v.substring(i) : "";
+            if (i==v.length) { //end of string or empty string
+                if (i>0 && L[i-1]==':') { //replace
+                    i -= 1;
+                    while (i>=0 && L[i]!=' ') i--;
+                    L = L.substr(0,i+1);
+                } else if (i>0 && L[i-1] != ' ') {
+                    L += ' ';
+                }
+            } else { //inside text
+                //count quotes before cursor
+                var c = count_re(L,/"/g); //default
+                if (c==0) {
+                    c = count_re(L,/\p{Pi}/gu) + count_re(L,/\p{Pf}/gu); // opening+closing quotation marks, no nesting
+                }
+                if (c%2==1) { //inside quote
+                    i = j = L.lastIndexOf('"'); //start of quote
+                    if (i>0 && L[i-1]==':') { //has field
+                        while (i>=0 && L[i]!=' ') i--;
+                        i = (i<0) ? 0 : i+1;
+                    }
+                    L = v.substr(0,i)
+                    R = v.substr(j);
+                } else { //outside quote
+                    if (R.match(/^\S*:/)) { //inside field
+                        i += R.indexOf(':') + 1;
+                        L = v.substring(0, i);
+                        R = i < v.length ? v.substring(i) : "";
+                    }
+                    i = j = L.lastIndexOf(' '); //start of term
+                    i = (i<0) ? 0 : i+1;
+                    j = L.indexOf(':',i);
+                    j = (j<0) ? i : j+1;
+                    L = v.substr(0,i)
+                    R = v.substr(j);
+                }
+            }
+            q.val(L + f + R).focus();
+            q[0].selectionStart = q[0].selectionEnd = L.length+f.length;
+        });
+
+        function search(append, pushHistory) {
+            if (activeSearch) activeSearch.abort();
+            $("#res_wrapper").hide();
+            $("#help").hide();
+            $("#show_help").attr("aria-expanded", "false");
+            $('#limit_warning').hide();
+            if (!append) $("#result tbody").empty();
+            $("#error").empty();
+            $("#page").text("");
+            $("#total").text("");
+            syncExpandedState();
+            var new_query = $("#query").val();
+            new_query = new_query.replace(/[«»“”‘’]/g,'"');
+            var is_query_changed = state.query != new_query;
+            state.query = new_query;
+            state.stemming = $("#stemming:checked").length;
+            state.disjunction = $("#disjunction:checked").length;
+            storage.setItem("last_query", state.query);
+            if (state.query == "") {
+                $("#search_status").empty().hide();
+                return;
+            }
+            $("#search_status").text("Поиск…").show();
+            $(".order").removeClass("ordered");
+            $(".order[data-order='" + state.order + "']").addClass("ordered");
+            $(".nav .order").attr("aria-pressed", "false")
+                .filter("[data-order='" + state.order + "']").attr("aria-pressed", "true");
+            var param = $.param(state);
+            activeSearch = $.ajax({
+                url: "search?"+param,
+                dataType: "json",
+                success: function (data) {
+                    try {
+                        render_result(data, append);
+                        if (is_query_changed || pushHistory) {
+                            window.history.pushState(state, "", "?" + param);
+                        } else {
+                            window.history.replaceState(state, "", "?" + param);
+                        }
+                        document.title = porculaI18n.t("page.books") + ": " + state.query;
+                    } catch (e) {
+                        $("#search_status").text("Не удалось показать результаты.").show();
+                        $("#error").text(e.message);
+                    }
+                },
+                error: function (x, o, e) {
+                    if (o == "abort") return;
+                    $(".nav").hide();
+                    $("#res_wrapper").show();
+                    $("#search_status").text("Не удалось выполнить поиск.").show();
+                    var text = x.responseText || e || "Сервер недоступен";
+                    $('#error').text(text);
                 }
             });
-    }
-
-    function after_stop() {
-        read_log();
-        $follow.checked = false;
-    }
-
-    function follow() {
-        if ($follow.checked) { 
-            read_log();
-            setTimeout(follow, FOLLOW_INTERVAL);
         }
-    }
 
-    $follow.onchange = e => {
-        if ($follow.checked) {
-            $page.valueAsNumber = -1;
-            setTimeout(follow, FOLLOW_INTERVAL);
+        function render_result(data, append) {
+            if (typeof (data) == "string") data = JSON.parse(data);
+            $("#res_wrapper").show();
+            $(".nav").show();
+            var total = data.total || 0;
+            $("#search_status").text(total ? "" : "Ничего не найдено. Попробуйте изменить запрос.").toggle(!total);
+            var books_left = total - (state.page + 1) * state.page_size;
+            last_page = Math.max(0, Math.trunc((total+state.page_size-1) / state.page_size)-1);
+            if (total>1000 && state.order!='default' && state.order!='random') $('#limit_warning').show();
+            try {
+                $(".prev").prop('disabled', state.page <= 0);
+                $(".next").prop('disabled', books_left <= 0);
+            } catch (e) {
+                //ignore ONYX eBook browser error: 'undefined is not a function'
+            }
+            $(".next.bottom").toggle(books_left > 0);
+            $("#page").text((total==0 ? 0 : (state.page + 1)) + " / " + (total==0 ? 0 : (last_page + 1)));
+            $("#total").text(total);
+            $("#mobile_order").val(state.order);
+            var find_words = encodeURIComponent(extract_query_words($("#query").val()));
+
+            var tab = '';
+            for (var i in data.matches) {
+                var r = data.matches[i];
+                var ex = function (attr) { return r[attr]!=undefined && r[attr].length>0 };
+                var v = function (attr) { return r[attr]==undefined ? "" : (r[attr][0]==undefined ? "" : r[attr][0]) };
+                var val = function (attr,delim) { return r[attr]==undefined ? "" : r[attr].join(delim) }
+                var vale = function (attr, delim) { return esc(val(attr,delim)) };
+                var valz = function (attr) { var x=v(attr); return x=="" || x=="0" ? "" : +x };
+                var annotation = (r["annotation"] || []).filter(function (text) { return text && text.trim(); }).join(", ");
+                var authors = (r["author"] || []).map(function (author, index, list) {
+                    return '<span class="author-name">' + esc(author == null ? "" : String(author))
+                        + (index < list.length - 1 ? ',' : '') + '</span>';
+                }).join(' ');
+                var translators = val("translator", ", ").split(",").map(function (name, index, list) {
+                    var leading = name.match(/^\s*/)[0];
+                    return esc(leading) + '<span class="translator-name">' + esc(name.slice(leading.length))
+                        + (index < list.length - 1 ? ',</span><wbr>' : '</span>');
+                }).join('');
+                var zipfile = "";
+                var filename = "";
+                var genre = [];
+                var facet = r["facet"];
+                for (var f in facet) {
+                    var m = facet[f].match(/^\/file\/([^\/]+)\/(.+)$/);
+                    if (m) {
+                        zipfile = m[1];
+                        filename = m[2];
+                    }
+                    var m = facet[f].match(/\/genre\/([^\/]+)\/([^\/]+)/);
+                    if (m) {
+                        var code = m[2];
+                        genre.push({code: code, fallback: genre_translation[code] || code});
+                    }
+                }
+                if (filename=="WHOLE") continue;
+                var format_match = filename.match(/\.([^.\/]+)$/);
+                var book_format = format_match ? format_match[1].toUpperCase() : "";
+                var genre_label = formatGenres(genre);
+                var size_pct = Math.trunc(valz("length") / size100pct * 100 / 5) * 5;
+                if (size_pct > 100) size_pct = 100;
+                var tarr = r["title"];
+                var prim_title = filename;
+                var title = esc(filename);
+                if (tarr != undefined && tarr.length > 0) {
+                    prim_title = tarr[0];
+                    title = '<span class="prim">'+esc(prim_title)+'</span>';
+                    if (tarr.length > 1) {
+                        title += '<span class="src">' + esc(tarr.slice(1).join(' / ')) + '</span>';
+                    }
+                }
+                var book_url = "book/" + encodeURIComponent(zipfile) + "/" + encodeURIComponent(filename);
+                var saveas = name_for_download(prim_title, filename);
+                var down_url = book_url + "/" + encodeURIComponent(saveas);
+                var read_url = down_url;
+                var read_target = "_self";
+                if (!ebook) { //enable HTML rendering
+                    read_url = book_url + '/render?find=' + find_words;
+                    read_target = "_blank";
+                }
+                var read_label = ebook ? 'Открыть книгу' : 'Читать книгу в браузере';
+
+                var cover_url = "defcover.png";
+                var cover_image = v("cover_image"); //jpeg in base64 | empty string
+                if (cover_image.length > 0) {
+                    cover_url = "data:image/jpeg;base64," + cover_image;
+                }
+                var row_class = "list" + (append && tab=='' ? " appended" : "");
+                tab += '<tr class="' + row_class + '">'
+                    + '<td class="action gauge" style="--size-share:' + size_pct + '%" colspan="2"><a target="' + read_target + '" href="' + read_url + '" aria-label="' + read_label + '" data-tooltip="' + read_label + '"><span aria-hidden="true">📖</span></a><a href="' + down_url + '" aria-label="Скачать книгу" data-tooltip="Скачать книгу"><span aria-hidden="true">📦</span></a></td>'
+                    + '<td class="title"><button type="button" class="book-detail-toggle" aria-expanded="false" data-tooltip="Показать или скрыть сведения о книге"><span class="detail-indicator" aria-hidden="true">▼</span><span class="book-title-text">' + title + '</span></button></td>'
+                    + '<td class="author"><button type="button" class="author-filter" title="Найти книги этого автора">' + authors + '</button></td>'
+                    + '<td class="mh translator">' + translators + '</td>'
+                    + '<td class="mh sequence"><button type="button" class="sequence-filter" title="Найти книги серии">' + vale("sequence",", ") + '</button></td>'
+                    + '<td class="mh seqnum">' + valz("seqnum") + '</td>'
+                    + '</tr>'
+                    ;
+                tab += '<tr class="detail hidden">'
+                    + '<td class="detail-cell" colspan="7"><div class="detail-card">'
+                    + '<a class="detail-cover" href="' + down_url + '" data-tooltip="Скачать книгу"><img class="download cover" src="'+cover_url+'" alt="Скачать книгу"></a>'
+                    + '<div class="gridc">'
+                    + (ex("translator") ? '<div class="n mv translator">Перевод</div><div class="v mv translator">' + translators + '</div>' : '')
+                    + (ex("src_author") ? '<div class="n2 src_author">Ориг.автор</div><div class="v2 src_author">' + vale("src_author",", ") + '</div>' : '')
+                    + (ex("sequence") ? '<div class="n ms sequence">Серия</div><div class="v ms sequence">' + vale("sequence",", ") + " " + valz("seqnum") + '</div>' : '')
+                    + (ex("date") ? '<div class="n date">Дата</div><div class="v date">' + vale("date"," / ") + '</div>' : '')
+                    + '<div class="n2 lang">Язык</div><div class="v2 lang">' + vale("lang"," ← ") + '</div>'
+                    + (genre.length ? '<div class="n genre">Жанр</div><div class="v genre" data-genre-codes="' + esc(JSON.stringify(genre)) + '">' + esc(genre_label) + '</div>' : '')
+                    //+ (ex("keyword") ? '<div class="n keyword">Ключевые слова</div><div class="v keyword">' + vale("keyword") + '</div>' : '')
+                    + '<div class="n2 length">Длина</div><div class="v2 length">' + size_pretty(valz("length")) + '</div>'
+                    + '<div class="n format">Формат</div><div class="v format">' + esc(book_format) + '</div>'
+                    + '<div class="v-span annotation">' + (annotation ? esc(annotation) : '<span data-i18n-key="book.no.annotation">Аннотация отсутствует.</span>') + '</div>'
+                    + '</div></div></td></tr>'
+                    ;
+            }
+            if (append) {
+                var visible = $("#result tr:visible");
+                var last_row = visible[visible.length-1]; //fix problem with .last()
+                $("#result tr.appended").removeClass("appended");
+                $("#result tbody").append(tab);
+                last_row.scrollIntoView(true);
+            }
+            else {
+                $("#result tbody").html(tab);
+            }
+            syncExpandedState();
         }
-    };
-    read_log();
 
-</script>
+        $("#result").on("click", "td.title", function () {
+            var tr = $(this).parent();
+            if (tr.hasClass("expanded")) {
+                collapseRow(tr);
+            } else {
+                expandRow(tr);
+            }
+            syncExpandedState();
+        });
+        $(".nav .expand").click(function (e) {
+            e.stopPropagation();
+            var expand = $(this).attr("aria-expanded") !== "true";
+            var fn = expand ? expandRow : collapseRow;
+            $("#result tr.list").each(function () { fn($(this)); });
+            syncExpandedState();
+        });
+
+        function syncExpandedState() {
+            var rows = $("#result tr.list");
+            var expanded = rows.length > 0 && rows.filter(".expanded").length === rows.length;
+            $(".nav .expand").toggleClass("expanded", expanded).attr("aria-expanded", String(expanded))
+                .text(expanded ? "свернуть всё" : "развернуть всё");
+        }
+
+        function syncFormatFilters() {
+            var selected = state.formats ? state.formats.split(",") : [];
+            $(".format-filter").each(function () {
+                $(this).attr("aria-pressed", String(selected.indexOf($(this).data("format")) !== -1));
+            });
+        }
+
+        $(".format-filter").click(function () {
+            var selected = state.formats ? state.formats.split(",") : [];
+            var format = $(this).data("format");
+            var index = selected.indexOf(format);
+            if (index === -1) selected.push(format);
+            else selected.splice(index, 1);
+            state.formats = ["fb2", "epub"].filter(function (value) {
+                return selected.indexOf(value) !== -1;
+            }).join(",");
+            state.page = 0;
+            syncFormatFilters();
+            search(false, true);
+        });
+
+        $(".order").click(function () {
+            state.order = $(this).data("order");
+            state.page = 0;
+            search(false);
+        });
+        $("#mobile_order").change(function () {
+            state.order = $(this).val();
+            state.page = 0;
+            search(false);
+        });
+
+        function expandRow(tr) {
+            var detail = tr.next();
+            tr.addClass("expanded");
+            $(".book-detail-toggle", tr).attr("aria-expanded", "true");
+            $("td.title", tr).removeClass("gauge");
+            detail.removeClass('hidden');
+        }
+        function collapseRow(tr) {
+            var detail = tr.next();
+            tr.removeClass("expanded");
+            $(".book-detail-toggle", tr).attr("aria-expanded", "false");
+            $("td.title", tr).addClass("gauge");
+            detail.addClass('hidden');
+        }
+
+        $("#result").on("click", "td.author", function (e) {
+            var v = $(this).text().replace(/"/g,'');
+            if (!v) return;
+            $("#query").val((e.ctrlKey ? $("#query").val() + " " : "") + 'author:"' + v + '"');
+            state.order = "title";
+            state.page = 0;
+            search(false);
+        });
+
+        $("#result").on("click", "td.sequence", function (e) {
+            var v = $(this).text().replace(/"/g,'');
+            if (!v) return;
+            $("#query").val((e.ctrlKey ? $("#query").val() + " " : "") + 'sequence:"' + v + '"');
+            state.order = "sequence";
+            state.page = 0;
+            search(false);
+        });
+
+        $("#result").on("click", ".annotation", function (e) {
+            $(this).parent().css({height:"auto"});
+        });
+
+
+        $("#show_help").click(function () {
+            $("#help").toggle();
+            $(this).attr("aria-expanded", $("#help").is(":visible") ? "true" : "false");
+        });
+
+        $("#query").keypress(function (event) {
+            if (event.which == 13) {
+                event.preventDefault();
+                state.page = 0;
+                search(false);
+            }
+        });
+        document.onkeydown = function (e) {
+            if (!e) e = window.event;
+            if (e.keyCode == 83 && !e.altKey && !e.ctrlKey && !e.metaKey &&
+                !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement.tagName)) { //s=Search
+                e.preventDefault();
+                $("#query").focus();
+                return;
+            }
+            if (!e.altKey || e.shiftKey || e.ctrlKey) return; //alt only
+            switch (e.keyCode) {
+                case 35: e.preventDefault(); go_last_page(); break; //End
+                case 36: e.preventDefault(); go_first_page(); break; //Home
+                case 37: e.preventDefault(); go_prev_page(); break; //Left
+                case 39: e.preventDefault(); go_next_page(); break; //Right
+                case 38: e.preventDefault(); dec_page_size(); break; //Up
+                case 40: e.preventDefault(); inc_page_size(); break; //Down
+            }
+        }
+
+        function extract_query_words(query) {
+            // exclude invisible/control chars
+            var s = query.replace(/[\p{C}]/giu,"");
+            // exclude punctuaton and special chars, but keep field delimiter ':'
+            var tokens = s.replace(/[\/\\!#$%&'()*+,.@;<=>?[\]^`{|}~]+/g, " ").trim().split(/\s+/);
+            var quoted = false;
+            var m = "";
+            var words = [];
+            // join quoted phrases
+            for (var i = 0; i < tokens.length; i++) {
+                var t = tokens[i];
+                var q = t.indexOf('"');
+                if (quoted) {
+                    m += " " + t;
+                    if (q >= 0) {
+                        quoted = false;
+                        words.push(m.replace(/"/g, '').trim());
+                    }
+                }
+                else {
+                    if (q >= 0) {
+                        if (t.lastIndexOf('"') > q) {
+                            words.push(t.replace(/"/g, '').trim());
+                        }
+                        else {
+                            quoted = true;
+                            m = t;
+                        }
+                    }
+                    else {
+                        if (t.length > 1) {
+                            words.push(t.trim());
+                        }
+                    }
+                }
+            }
+            var list = ""; //words.map.join
+            for (var i = 0; i < words.length; i++) {
+                if (words[i].substring(0,6)=="facet:") continue;
+                if (words[i].substring(0,1)=="-") continue; // exclude negative -field:word
+                if (list.length > 0) list += ",";
+                list += words[i].replace(/^\w+:/, ""); // exclude field:
+            }
+            return list;
+        }
+
+        function name_for_download(title, filename) {
+            var safe = title.replace(/[&%#{}\[\]<>|:*?\\/\000\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037]+/g, '_');
+            var ext = filename.match(/\.[^.]+$/);
+            return safe.substring(0, 127) + ((ext && ext.length > 0) ? ext[0] : ".fb2");
+        }
+
+        function renderIndexInfo() {
+            var $details = $("#index_info_details").empty();
+            if (!index_info) {
+                $details.text(index_info_error ? "Не удалось получить сведения об индексе." : "Загрузка сведений об индексе…");
+                return;
+            }
+            var settings = index_info.settings;
+            var options = settings.options;
+            var enabled = function (value) { return porculaI18n.t(value ? "index.enabled" : "index.disabled"); };
+            var rows = [
+                ["Книг", index_info.count],
+                ["Языки", settings.langs.map(function (lang) { return lang === "any" ? porculaI18n.t("index.all") : lang; }).join(", ")],
+                ["Стеммер", settings.stemmer === "off" ? porculaI18n.t("index.stemmer.off") : settings.stemmer],
+                ["Каталог книг", settings.books_dir || "—"],
+                ["Индексирование текста", enabled(options.body)],
+                ["Индексирование форм слов", enabled(options.xbody)],
+                ["Индексирование аннотаций", enabled(options.annotation)],
+                ["Извлечение обложек", enabled(options.cover)]
+            ];
+            var $list = $("<dl>");
+            rows.forEach(function (row) {
+                $("<dt>").text(row[0]).appendTo($list);
+                $("<dd>").text(row[1]).appendTo($list);
+            });
+            $details.append($("<strong>").text("Сведения об индексе"), $list);
+        }
+
+        $("#book_count").click(function(){
+            var $details = $("#index_info_details");
+            var open = $details.prop("hidden");
+            if (open) renderIndexInfo();
+            $details.prop("hidden", !open);
+            $(this).attr("aria-expanded", String(open));
+        });
+        function formatGenres(genres) {
+            return genres.map(function (item) {
+                return porculaI18n.genre(item.code, genre_translation[item.code] || item.fallback);
+            }).sort().join(", ");
+        }
+        function translateGenres() {
+            $("#result .v.genre[data-genre-codes]").each(function () {
+                $(this).text(formatGenres(JSON.parse(this.getAttribute("data-genre-codes"))));
+            });
+        }
+        document.addEventListener("porcula:languagechange", function () {
+            document.title = porculaI18n.t("page.books") + ": " + state.query;
+            if (!$("#index_info_details").prop("hidden")) renderIndexInfo();
+            translateGenres();
+        });
+
+    </script>
+</body>
+</html>

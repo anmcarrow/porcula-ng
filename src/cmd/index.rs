@@ -2,10 +2,11 @@ use encoding_rs::Encoding;
 use log::{debug, error, info};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashSet};
-use std::fs::DirEntry;
+use std::fs::{DirEntry, File, OpenOptions};
+use std::io::Write;
 use std::net::UdpSocket;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::cmd::*;
@@ -14,6 +15,18 @@ use crate::tr;
 use crate::types::Book;
 
 type LangStats = BTreeMap<String, usize>;
+type EventLog = Option<Arc<Mutex<File>>>;
+
+fn emit_event(log: &EventLog, code: &str, params: serde_json::Value) {
+    if let Some(log) = log
+        && let Ok(mut file) = log.lock()
+    {
+        let event = serde_json::json!({"code": code, "params": params});
+        if let Err(error) = writeln!(file, "{event}") {
+            log::warn!("Failed to write indexing event: {error}");
+        }
+    }
+}
 
 #[derive(Default, Clone)]
 struct ProcessStats {
@@ -91,13 +104,36 @@ struct CommitStats {
 
 #[allow(clippy::cognitive_complexity)]
 pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
+    let events: EventLog = if std::env::var("PORCULA_INDEX_EVENTS").as_deref() == Ok("1") {
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(app.index_path.join("index.events.jsonl"))
+        {
+            Ok(file) => Some(Arc::new(Mutex::new(file))),
+            Err(error) => {
+                log::warn!("Failed to open indexing events: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let debug = log::log_enabled!(log::Level::Debug);
     let delta = args.mode == IndexMode::Delta;
+    emit_event(&events, "started", serde_json::json!({}));
     let mem = {
         use systemstat::{Platform, System};
         let sys = System::new();
         sys.memory().unwrap()
     };
+    emit_event(
+        &events,
+        "memory",
+        serde_json::json!({
+            "total": mem.total.to_string(), "free": mem.free.to_string()
+        }),
+    );
     info!("Memory total: {}, free: {}", mem.total, mem.free);
     let memory_size = match args.memory_size {
         Some(x) => x * 1024 * 1024, //MB->bytes
@@ -116,7 +152,10 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
 
     let genre_map = match app.load_genre_map() {
         Ok(x) => x,
-        Err(e) => return ProcessResult::ConfigError(e),
+        Err(e) => {
+            emit_event(&events, "config_error", serde_json::json!({"error": e}));
+            return ProcessResult::ConfigError(e);
+        }
     };
     let book_formats = &app.book_formats;
 
@@ -131,6 +170,20 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     //index books with `undefined` language too
     let lang_filter = |lang: &str| any_lang || lang_set.contains(lang) || lang.is_empty();
     let opts = &app.index_settings.options;
+    let mut languages = lang_set.iter().cloned().collect::<Vec<_>>();
+    languages.sort();
+    let mut formats = app.book_formats.keys().cloned().collect::<Vec<_>>();
+    formats.sort();
+    emit_event(
+        &events,
+        "settings",
+        serde_json::json!({
+            "directory": app.books_path.display().to_string(), "languages": languages.join(", "),
+            "stemmer": app.index_settings.stemmer, "delta": delta, "body": opts.body,
+            "xbody": opts.xbody, "annotation": opts.annotation, "cover": opts.cover,
+            "formats": formats.join(", ")
+        }),
+    );
 
     info!(
         "----{}----\ndir={} delta={} lang={:?} stemmer={} body={} xbody={} annotation={} cover={} files={:?}",
@@ -153,7 +206,10 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     debug!("store settings in {}", app.index_path.display());
     match app.index_settings.save(&app.index_path) {
         Ok(_) => (),
-        Err(e) => return ProcessResult::IndexError(e),
+        Err(e) => {
+            emit_event(&events, "setup_error", serde_json::json!({"error": e}));
+            return ProcessResult::IndexError(e);
+        }
     }
     //open index
     let mut book_writer = crate::fts::BookWriter::new(
@@ -199,6 +255,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     });
 
     if !delta {
+        emit_event(&events, "clearing", serde_json::json!({}));
         info!("{}", tr!["deleting index...", "очищаем индекс..."]);
         book_writer.delete_all_books().unwrap();
     }
@@ -206,7 +263,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     //exit nicely if user press Ctrl+C (*nix and Windows)
     let canceled = Arc::new(AtomicBool::new(false));
     let c = canceled.clone();
+    let signal_events = events.clone();
     ctrlc::set_handler(move || {
+        emit_event(&signal_events, "cancel_requested", serde_json::json!({}));
         info!("Cancel indexing...");
         c.store(true, Ordering::SeqCst);
     })
@@ -235,6 +294,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                     && buf[2] == b'O'
                     && buf[3] == b'P'
                 {
+                    emit_event(&events, "cancel_requested", serde_json::json!({}));
                     info!("Cancel indexing...");
                     c.store(true, Ordering::SeqCst);
                     break;
@@ -248,6 +308,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         let commit_canceled = canceled.clone();
         let opts_body = opts.body;
         let opts_xbody = opts.xbody;
+        let commit_events = events.clone();
         let commit_thread = scope.spawn(move |_| {
             let mut stats = CommitStats::default();
             let mut uncommited_size = 0;
@@ -271,6 +332,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             }
                             Err(e) => {
                                 stats.error_count += 1;
+                                emit_event(&commit_events, "index_error", serde_json::json!({
+                                    "archive": entry.zipfile, "file": entry.filename, "error": e.to_string()
+                                }));
                                 error!(
                                     "{}/{} -> {} {}",
                                     entry.zipfile,
@@ -334,6 +398,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             if let Some(indexed) = &indexed_books
                 && let Some(IndexedFiles::Whole) = indexed.get(zipfile)
             {
+                emit_event(&events, "archive_skipped", serde_json::json!({
+                    "current": zip_index + 1, "total": zip_total_count, "archive": zipfile
+                }));
                 info!(
                     "[{}/{}] {} {}",
                     zip_index + 1,
@@ -347,6 +414,10 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             }
             zip_processed += 1;
             zip_progress_size += zip_size;
+            emit_event(&events, "archive_read", serde_json::json!({
+                "current": zip_index + 1, "total": zip_total_count,
+                "percent": zip_progress_pct, "archive": zipfile
+            }));
             info!(
                 "[{}/{}={}%] {} {}",
                 zip_index + 1,
@@ -404,10 +475,24 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             && files.contains(&filename)
                         {
                             info!("  {} {}", &filename, tr!["indexed", "индексирован"]);
+                            emit_event(&events, "book_skipped", serde_json::json!({
+                                "archive": zipfile, "file": filename
+                            }));
                             stats.book_skipped += 1;
                             process_book = false;
                         }
                         if process_book {
+                            if file_extension(&filename) == ".epub"
+                                && file.size() > crate::epub_parser::MAX_EPUB_SIZE
+                            {
+                                let message = "EPUB file size limit exceeded";
+                                emit_event(&events, "parse_error", serde_json::json!({
+                                    "archive": zipfile, "file": filename, "error": message
+                                }));
+                                error!("{}/{} -> {}", zipfile, filename, message);
+                                stats.error_count += 1;
+                                continue;
+                            }
                             let zt = Instant::now();
                             let mut data = Vec::with_capacity(file.size() as usize);
                             file.read_to_end(&mut data).unwrap();
@@ -419,6 +504,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                                 lang_filter,
                                 book_formats,
                                 opts,
+                                &events,
                             );
                             stats.parsed_size += parsed_book.parsed_size;
                             stats.time_to_parse += parsed_book.time_to_parse;
@@ -460,6 +546,19 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
 
         let total = tt.elapsed().as_millis() + 1;
         let is_canceled = canceled.load(Ordering::SeqCst);
+        emit_event(
+            &events,
+            if is_canceled { "canceled" } else { "finished" },
+            serde_json::json!({}),
+        );
+        emit_event(&events, "sizes", serde_json::json!({
+            "archive": zip_total_size / 1024 / 1024, "read": gstats.packed_size / 1024 / 1024,
+            "unpacked": gstats.unpacked_size / 1024 / 1024, "indexed": gstats.parsed_size / 1024 / 1024
+        }));
+        emit_event(&events, "duration", serde_json::json!({
+            "duration": format_duration(total),
+            "speed": (gstats.unpacked_size as u128) / total * 1000 / 1024 / 1024
+        }));
         if is_canceled {
             info!(
                 "----{}----",
@@ -470,6 +569,12 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             canceled.store(true, Ordering::SeqCst);
         }
         cancel_thread.join().unwrap();
+        emit_event(&events, "summary", serde_json::json!({
+            "archives": zip_total_count, "processed": zip_processed, "archives_skipped": zip_skipped,
+            "books": cstats.book_indexed, "books_skipped": gstats.book_skipped,
+            "ignored": gstats.book_ignored, "errors": gstats.error_count + cstats.error_count,
+            "warnings": gstats.warning_count
+        }));
 
         info!(
             "{}: {} {}, {} {}, {} {}",
@@ -592,6 +697,7 @@ fn process_file<F>(
     lang_filter: F,
     book_formats: &BookFormats,
     opts: &ParseOpts,
+    events: &EventLog,
 ) -> ParsedBook
 where
     F: Fn(&str) -> bool,
@@ -624,6 +730,13 @@ where
                         ) {
                             Ok(resized) => b.cover_image = Some(resized),
                             Err(e) => {
+                                emit_event(
+                                    events,
+                                    "image_error",
+                                    serde_json::json!({
+                                        "archive": zipfile, "file": filename, "error": e.to_string()
+                                    }),
+                                );
                                 error!(
                                     "{}/{} -> {} {}",
                                     zipfile,
@@ -655,6 +768,13 @@ where
             }
             Err(e) => {
                 res.state = BookState::Invalid;
+                emit_event(
+                    events,
+                    "parse_error",
+                    serde_json::json!({
+                        "archive": zipfile, "file": filename, "error": e.to_string()
+                    }),
+                );
                 error!(
                     "{}/{} -> {} {}",
                     zipfile,

@@ -1,4 +1,4 @@
-# porcula-ng
+# Porcula-NG
 
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
 [![RustSec audit](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
@@ -6,18 +6,24 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
-(FB2) files stored in ZIP archives. It provides full-text search, an OPDS API, a minimal web interface and in-browser 
-book viewer. It created and developing as a small and fast alternative for a more complex and resource-consuming 
-"home e-library" selfhosted services.
+(FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
-Porcula-NG is an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
+Porcula-NG is also an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
 
 This version is regularly updated and tested on Docker/Podman on Linux and MacOS hosts. The current
 GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
+## Who Porcula Is For
+- Tiny rack / mini rack homelab owners who prefer to run an hi-efficiency low-mem services on their small boxes.
+- Self-hosters with a huge (like, in TBs) private e-book catalogs.
+- Humble readers with OPDS-abled devices/apps like [CrossPoint](https://crosspointreader.com/) or [KOReader](https://koreader.rocks/).
+- People that prefer to have a big, fast and self-sufficient sources of knowledge somewhere around.
+
 ## Features
 
-- Index FB2 books in ZIP archives, including titles, authors, annotations and
+![](./docs/images/screenshot.png)
+
+- Index FB2 and EPUB books in ZIP archives, including titles, authors, annotations and
   book text.
 - Search using a partially Lucene-compatible syntax, with optional stemming.
 - Browse authors and genres through the web UI or an OPDS client.
@@ -54,7 +60,10 @@ Point Porcula at a directory containing ZIP archives:
 porcula --books-dir /path/to/books index
 ```
 
-By default, the index includes Russian-language books and their full text.
+By default, a new index includes books in all languages (`--lang=any`) and
+their full text. Restrict indexing with `--lang` and one or more
+comma-separated language codes, such as `--lang=ru,en`. Books without a
+declared language are included even when a language filter is set.
 Indexing a large collection can take hours. The index is stored in `./index`
 unless `--index-dir` is specified.
 
@@ -70,7 +79,7 @@ porcula --books-dir /path/to/books index --body=off --xbody=off
 # Also omit annotations and covers.
 porcula --books-dir /path/to/books index --body=off --xbody=off --annotation=off --cover=off
 
-# Include books in multiple languages, or use --lang=any.
+# Restrict indexing to Russian and English books.
 porcula --books-dir /path/to/books index --lang=ru,en
 ```
 
@@ -78,6 +87,20 @@ Indexing can be interrupted with Ctrl+C and resumed with `porcula index`.
 The same command adds new archives using the saved index settings. To change
 index settings, use `porcula index full` with the new options. **A full
 reindex clears the selected index**; check the index path before running it.
+Existing indexes retain their saved language filters. For example, use
+`porcula index full --lang=any` to rebuild an existing index for all languages.
+
+EPUB 2 and 3 books with UTF-8 XML/XHTML and an XHTML reading order are
+supported. Encrypted EPUBs (including those with `META-INF/encryption.xml`),
+other spine formats and malformed files are not supported. EPUB files are
+limited to 128 MiB, individual uncompressed resources to 32 MiB, and total
+resources read per book to 128 MiB. The browser reader removes scripts,
+styles, external resources and links; local raster images are displayed.
+Original EPUB files remain available for download.
+
+Archives indexed before EPUB support may already be marked complete. Rebuild
+the index with `porcula index full` to include previously ignored EPUBs, after
+checking the selected index path; this clears the existing index.
 
 ## Run
 
@@ -87,8 +110,8 @@ After indexing, start the server:
 porcula
 ```
 
-Open [http://127.0.0.1:8083/porcula/home.html](http://127.0.0.1:8083/porcula/home.html).
-For OPDS clients, use `http://127.0.0.1:8083/porcula/opds`, replacing the
+Open [http://127.0.0.1:8083/](http://127.0.0.1:8083/). Index management is available at `/indexupdate`.
+For OPDS clients, use `http://127.0.0.1:8083/opds`, replacing the
 address as appropriate when accessing the server through a proxy.
 
 To listen on another address:
@@ -100,10 +123,13 @@ porcula server --listen=0.0.0.0:5678
 Read [Security](#security) before exposing the service to other devices.
 
 The web UI supports title and text search, author and genre browsing, and
-reading books in a new browser tab. Click a book title and then its cover to
-download the FB2 file. Substring, regular-expression and fuzzy searches are
-available but can be slow. The current narrow-screen layout hides some
-information and may not work well on every device.
+reading books in a new browser tab. Search results provide **Read**, **Download**
+and **Details** actions. The FB2 and EPUB buttons filter results by format;
+when neither is selected, all formats are shown. The `/search` endpoint also
+accepts `formats=fb2`, `formats=epub` or `formats=fb2,epub`; an empty or
+omitted parameter includes all formats. The reader offers text-size and theme settings, and
+stores them and reading progress locally in the browser. Substring,
+regular-expression and fuzzy searches are available but can be slow.
 
 The OPDS implementation includes compatibility checks for OPDS 1.2; this is
 not a claim of complete compatibility with every OPDS client or version.
@@ -117,6 +143,42 @@ porcula --help
 porcula index --help
 porcula server --help
 ```
+
+## Index update HTTP API
+
+The index must already exist. These endpoints manage the same incremental
+indexer as the `/indexupdate` page:
+
+```sh
+# Start an update; no request body is required.
+curl -X POST http://127.0.0.1:8083/indexupdate/start
+
+# Read the current status.
+curl http://127.0.0.1:8083/indexupdate/status
+
+# Read the log, index information or stop the update.
+curl 'http://127.0.0.1:8083/indexupdate/log?page=-1&page_size=30'
+curl http://127.0.0.1:8083/indexupdate/info
+curl -X POST http://127.0.0.1:8083/indexupdate/stop
+```
+
+The start and stop responses contain `id` and `code`. Start returns HTTP 409
+if an update is already running. The status response is JSON, for example:
+
+```json
+{"running":false,"pid":null,"exit_code":0,"log":["Indexing completed"]}
+```
+
+`pid` and `exit_code` are `null` when unavailable. `log` contains up to the
+last 10 lines, or an empty array if the log does not exist. A log read error
+returns HTTP 500.
+
+**Protect access through an external reverse proxy.** At minimum require a
+login and password for `/indexupdate` and all its subpaths. The main page also
+requests `/indexupdate/info`, so its access depends on the same proxy policy.
+Use HTTPS, prevent direct backend access, and preferably protect the entire
+service. For password-protected endpoints, `curl --user username` prompts for
+the password. Authentication is not provided by Porcula itself.
 
 ## Containers and local testing
 
@@ -143,6 +205,11 @@ change the host port. Copying archives into the volume does not remove files
 that were previously loaded. The indexer runs a full reindex and clears the
 selected Compose project's index volume: use a separate Compose project for
 testing and do not point it at a real index.
+
+Compose builds use a cached dependency layer and a faster test profile (LTO
+disabled, three compiler jobs). Override `PORCULA_BUILD_JOBS`,
+`PORCULA_RELEASE_LTO`, or `PORCULA_RELEASE_CODEGEN_UNITS` if needed. Direct
+`docker build` retains the image's release settings.
 
 For local Podman testing, `./scripts/test-podman.sh` automates the build, data
 loading, indexing and startup. It removes containers and volumes belonging to
@@ -173,22 +240,38 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.3-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.5-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
 
 In the container, `/VERSIONS.md` records the same application version reported
-by `porcula --version` and `/porcula/about`. See [CHANGELOG.md](CHANGELOG.md)
+by `porcula --version` and `/about`. See [CHANGELOG.md](CHANGELOG.md)
 for release notes.
 
 ## License and name
 
 Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
-[pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a small application that
-can make a lot of noise on your disk.
+[pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a clumsy tiny entity that
+can make a lot of grunting on your book-filled HDDs.
 
 ## Changelog
+
+### 0.7.5
+
+- Redesigned the web interface and reader, and added English, Ukrainian and
+  Russian interface languages.
+- Added EPUB indexing, search, downloads, browser reading and OPDS acquisition,
+  plus FB2 and EPUB search filters.
+- New indexes include all languages by default. Archives previously indexed
+  without EPUB support may require a full reindex, which clears the index.
+- Upgrading from 0.7.3 or earlier: `/porcula/*` URLs are no longer supported;
+  update clients and reverse-proxy rules to use root URLs.
+
+### 0.7.4
+
+- Moved the web interface and APIs to root URLs; `/porcula/*` is no longer supported.
+- Added HTTP endpoints to start indexing and check its status and recent log.
 
 ### 0.7.3
 

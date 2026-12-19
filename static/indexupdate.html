@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Индексация книг</title>
+    <link rel="stylesheet" href="/site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
+    <style>
+        #page, #page_size { width:4.5em; min-height:2em; margin:5px; padding:0.25em 0.35em; }
+        .log-actions, .log-options { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+        .log-options { margin-left:auto; }
+        .log-options label { white-space:nowrap; }
+        #ctl #status { margin:0 0 0 12px; }
+        #status[data-state="running"] { font-weight:bold; }
+        #status[data-state="idle"] { opacity:0.3; }
+        #follow[aria-pressed="true"] {
+            border-color:#356e94;
+            color:#fff;
+            background:#376f96 linear-gradient(to bottom, #598cad, #326a91);
+        }
+        #log_content, #events_content { font:10pt monospace; padding: 0.75em; white-space:pre-wrap; overflow-wrap:anywhere; max-height:60vh; overflow:auto; }
+        .process { display:flex; flex-wrap:wrap; gap:0.5em; }
+        .process dt { font-weight:bold; }
+        .process dd { margin:0 1em 0 0; }
+    </style>
+</head>
+<body>
+    <nav class="section-tabs" aria-label="Разделы библиотеки">
+        <a class="list" href="/" data-tooltip="Поиск книг">Поиск</a>
+        <a class="list" href="/genres" data-tooltip="Просмотреть жанры">Жанры</a>
+        <a class="list" href="/authors" data-tooltip="Просмотреть авторов">Авторы</a>
+        <a class="list" href="/keywords" data-tooltip="Просмотреть ключевые слова">Ключевые слова</a>
+        <a class="list" href="/indexupdate" aria-current="page" data-tooltip="Управление индексацией">Индексация</a>
+    </nav>
+    <main class="body-content content-card">
+    <h1 class="visually-hidden">Индексация книг</h1>
+    <div id="ctl">
+        <input id="start" type="button" value="Запустить индексацию" data-tooltip="Запустить обновление индекса"/>
+        <input id="stop" type="button" value="Прервать индексацию" data-tooltip="Остановить текущую индексацию" disabled/>
+        <p id="status" role="status" aria-live="polite">[ПРОВЕРКА СОСТОЯНИЯ…]</p>
+    </div>
+    <div id="msg" role="alert"></div>
+    <div id="log">
+        <h2>Журнал индексации</h2>
+        <div id="log_nav">
+            <div class="log-actions">
+                <button id="follow" type="button" aria-pressed="true" data-tooltip="Автоматически обновлять журнал во время индексации">отслеживать</button>
+                <input id="refresh" type="button" value="обновить" data-tooltip="Обновить журнал и состояние"/>
+            </div>
+            <div class="log-options">
+                <label>Страница:<input id="page" type="number" maxlength="5" value="-1" data-tooltip="Номер страницы журнала; -1 — последняя"/></label>
+                <label>Строк:<input id="page_size" type="number" maxlength="5" min="10" step="10" value="30" data-tooltip="Количество строк на странице журнала"/></label>
+            </div>
+        </div>
+        <h3>Последние переведённые события</h3>
+        <pre id="events_content"></pre>
+        <h3>Исходный журнал (язык сервера)</h3>
+        <pre id="log_content"></pre>
+        <dl class="process">
+            <dt>ID процесса</dt><dd id="pid"></dd>
+            <dt>Код завершения</dt><dd id="exit_code"></dd>
+        </dl>
+    </div>
+    </main>
+    <footer class="site-footer">
+        <a href="https://github.com/anmcarrow/porcula-ng">GitHub</a> ·
+        <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>
+    </footer>
+</body>
+</html>
+<script src="/common.js"></script>
+<script src="/i18n.js"></script>
+<script>
+    const FOLLOW_INTERVAL = 5*1000;
+    const $ = s => document.querySelector(s);
+    let $msg = $("#msg");
+    let $page = $("#page");
+    let $page_size = $("#page_size");
+    let $follow = $("#follow");
+    let $log_content = $("#log_content");
+    let $start = $("#start");
+    let $stop = $("#stop");
+    let $status = $("#status");
+    let timer = null;
+    let busy = false;
+    let statusError = false;
+    let errorMessage = null;
+    let logPlaceholder = null;
+    let events = [];
+    let eventsUnavailable = false;
+
+    function showError(message) {
+        errorMessage = message;
+        $msg.textContent = message == null ? "" : porculaI18n.t("error.prefix", {message: message});
+    }
+
+    function showLogPlaceholder(key) {
+        logPlaceholder = key;
+        $log_content.textContent = porculaI18n.t(key);
+    }
+
+    function renderEvents() {
+        const output = $("#events_content");
+        if (eventsUnavailable) {
+            output.textContent = porculaI18n.t("index.events.unavailable");
+        } else if (!events.length) {
+            output.textContent = porculaI18n.t("index.events.empty");
+        } else {
+            output.textContent = events.map(event => {
+                const key = "event." + event.code;
+                const params = Object.assign({}, event.params);
+                if (event.code === "settings") {
+                    ["delta", "body", "xbody", "annotation", "cover"].forEach(name => {
+                        params[name] = porculaI18n.t(params[name] ? "index.enabled" : "index.disabled");
+                    });
+                }
+                return Object.prototype.hasOwnProperty.call(window.PORCULA_MESSAGES, key) ?
+                    porculaI18n.t(key, params) : JSON.stringify(event);
+            }).join("\n");
+        }
+    }
+
+    document.addEventListener("porcula:languagechange", () => {
+        if (errorMessage != null) showError(errorMessage);
+        if (logPlaceholder) showLogPlaceholder(logPlaceholder);
+        renderEvents();
+    });
+
+    $("#refresh").onclick = read_log;
+    $start.onclick = e => {
+        $follow.setAttribute("aria-pressed", "true");
+        $page.valueAsNumber = -1;
+        change_state("/indexupdate/start", "[ЗАПУСК ИНДЕКСАЦИИ…]");
+    };
+    $stop.onclick = e => {
+        change_state("/indexupdate/stop", "[ОСТАНОВКА ИНДЕКСАЦИИ…]");
+    };
+
+    function change_state(url, message) {
+        busy = true;
+        $start.disabled = true;
+        $stop.disabled = true;
+        $status.textContent = message;
+        $status.dataset.state = "busy";
+        showError(null);
+        statusError = false;
+        fetch(url, {method:"POST"})
+            .then(check_response)
+            .then(() => { busy = false; read_log(); })
+            .catch(error => {
+                busy = false;
+                showError(error.message);
+                read_log();
+            });
+    }
+
+    function check_response(res) {
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+        return res;
+    }
+
+    function read_log() {
+        let page = $page.valueAsNumber;
+        let page_size = $page_size.valueAsNumber;
+        fetch(`/indexupdate/log?page=${page}&page_size=${page_size}`)
+            .then(check_response)
+            .then(res => res.text())
+            .then(res => {
+                if (res) { logPlaceholder = null; $log_content.textContent = res; }
+                else showLogPlaceholder("index.log.empty");
+            })
+            .catch(() => { showLogPlaceholder("index.log.unavailable"); });
+        fetch("/indexupdate/events")
+            .then(check_response)
+            .then(res => res.json())
+            .then(res => {
+                if (!Array.isArray(res)) throw new Error("Invalid events response");
+                events = res;
+                eventsUnavailable = false;
+                renderEvents();
+            })
+            .catch(() => { eventsUnavailable = true; renderEvents(); });
+        fetch_state();
+    }
+
+    function fetch_state() {
+        fetch("/indexupdate/status")
+            .then(check_response)
+            .then(res => res.json())
+            .then(res => {
+                if (statusError) showError(null);
+                statusError = false;
+                $("#pid").textContent = res.pid == null ? "—" : res.pid;
+                $("#exit_code").textContent = res.exit_code == null ? "—" : res.exit_code;
+                if (!busy) {
+                    $status.textContent = res.running ? "[ИДЁТ ИНДЕКСАЦИЯ]" :
+                        res.exit_code == null ? "[ИНДЕКСАЦИЯ НЕ ПРОИЗВОДИТСЯ]" :
+                        res.exit_code == 0 ? "[ИНДЕКСАЦИЯ ЗАВЕРШЕНА]" : "[ИНДЕКСАЦИЯ ЗАВЕРШИЛАСЬ С ОШИБКОЙ]";
+                    $status.dataset.state = res.running ? "running" :
+                        res.exit_code == null ? "idle" : res.exit_code == 0 ? "completed" : "failed";
+                    $start.disabled = res.running;
+                    $stop.disabled = !res.running;
+                }
+                clearTimeout(timer);
+                if ($follow.getAttribute("aria-pressed") === "true" && res.running) timer = setTimeout(read_log, FOLLOW_INTERVAL);
+            })
+            .catch(error => {
+                $status.textContent = "[СОСТОЯНИЕ ИНДЕКСАЦИИ НЕДОСТУПНО]";
+                $status.dataset.state = "error";
+                showError(error.message);
+                statusError = true;
+                $start.disabled = true;
+                $stop.disabled = true;
+            });
+    }
+
+    $follow.onclick = e => {
+        let follow = $follow.getAttribute("aria-pressed") !== "true";
+        $follow.setAttribute("aria-pressed", String(follow));
+        if (follow) {
+            $page.valueAsNumber = -1;
+            read_log();
+        } else {
+            clearTimeout(timer);
+        }
+    };
+    read_log();
+
+</script>

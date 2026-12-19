@@ -113,7 +113,7 @@ base_url="http://127.0.0.1:$PORCULA_PORT"
 ready=false
 for ((attempt = 1; attempt <= 30; attempt++)); do
     if curl --silent --fail --connect-timeout 2 --max-time 4 \
-        --output /dev/null "$base_url/porcula/home.html"; then
+        --output /dev/null "$base_url/"; then
         ready=true
         break
     fi
@@ -123,13 +123,13 @@ if [[ "$ready" != true ]]; then
     echo "Web interface did not become ready at $base_url." >&2
     false
 fi
-curl --silent --show-error --fail --max-time 10 --output /dev/null "$base_url/porcula/opds"
+curl --silent --show-error --fail --max-time 10 --output /dev/null "$base_url/opds"
 echo
-echo "Service: $base_url/porcula/home.html"
-echo "OPDS:    $base_url/porcula/opds"
+echo "Service: $base_url/"
+echo "OPDS:    $base_url/opds"
 echo "Project: $project (context: $DOCKER_CONTEXT, image: $PORCULA_IMAGE)"
 echo "Index information:"
-curl --silent --show-error --fail --max-time 10 "$base_url/porcula/index/info"
+curl --silent --show-error --fail --max-time 10 "$base_url/indexupdate/info"
 echo
 echo "Container status:"
 compose ps -a

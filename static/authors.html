@@ -2,48 +2,97 @@
 <html>
 <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Список авторов</title>
     <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="/i18n.css" />
+    <style>
+        #letters .prefix.gauge {
+            background-color: rgba(91, 150, 187, var(--count-opacity));
+        }
+        #list .author.gauge {
+            background: #f8fbfd;
+            background: linear-gradient(to right, #dcebf5 0%, #dcebf5 var(--count-share), #f8fbfd var(--count-share), #f8fbfd 100%);
+        }
+        #author_filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
+        #author_filter #substr { flex: 1 1 0; min-width: 0; }
+        #substr::placeholder { color: currentColor; opacity: 0.3; }
+        #substr:focus::placeholder { opacity: 0; }
+        #filter_error { flex-basis: 100%; }
+        #filter_error:empty { display: none; }
+        .facet-controls button[aria-pressed="true"] {
+            border-color: #356e94;
+            color: #fff;
+            background: #376f96 linear-gradient(to bottom, #598cad, #326a91);
+        }
+    </style>
 </head>
 <body>
-    <h1>Список авторов <a href="home.html">назад</a></h1>
-    <input id="for_last_query" type="checkbox" class="hidden">только для ранее найденных книг <span id="query" class="query"></span><br>
+    <nav class="section-tabs" aria-label="Разделы библиотеки">
+        <a class="list" href="/" data-tooltip="Поиск книг">Поиск</a>
+        <a class="list" href="/genres" data-tooltip="Просмотреть жанры">Жанры</a>
+        <a class="list" href="/authors" aria-current="page" data-tooltip="Просмотреть авторов">Авторы</a>
+        <a class="list" href="/keywords" data-tooltip="Просмотреть ключевые слова">Ключевые слова</a>
+        <a class="list" href="/indexupdate" data-tooltip="Управление индексацией">Индексация</a>
+    </nav>
+    <main class="body-content content-card facet-card">
+    <h1 class="visually-hidden">Список авторов</h1>
     <div id="letters"></div>
-    Фильтр <input type="text" id="substr" value="">
+    <div id="author_filter">
+        <input type="text" id="substr" value="" placeholder="Фильтр авторов" aria-label="Фильтр авторов" data-tooltip="Отфильтровать авторов по имени или регулярному выражению">
+        <span id="filter_error" role="status"></span>
+    </div>
+    <div id="last_query_filter" class="facet-controls" style="display:none">
+        <button id="for_last_query" type="button" aria-pressed="false" data-tooltip="Ограничить список результатами последнего поиска">с учётом предыдущего поиска</button>
+    </div>
     <table id="list" style="display:none">
         <thead>
             <th>Фамилия</th><th>Книг</th>
         </thead>
         <tbody></tbody>
     </table>
+    </main>
+    <footer class="site-footer">
+        <a href="https://github.com/anmcarrow/porcula-ng">GitHub</a> ·
+        <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>
+    </footer>
     <div id="loading" style="display:none"></div>
     <script src="jquery-3.8.0.min.js"></script>
     <script src="common.js"></script>
+    <script src="/i18n.js"></script>
     <script>
         var last_query = storage.getItem("last_query") || "";
         var query = "";
         var letter = "";
+        var facet_request;
+        var author_request;
         if (last_query) {
-            $("#query").text(last_query);
-            $("#for_last_query").show();
+            $("#last_query_filter").show();
         }
         refresh();
 
         function filter_list() {
-            var re = new RegExp($("#substr").val(), 'i');
+            var re;
+            try { re = new RegExp($("#substr").val(), 'i'); }
+            catch (e) { $("#filter_error").text("Некорректное выражение фильтра."); return; }
+            $("#filter_error").text("");
             $(".row").hide().filter(function () {
                 return !!$('td:first-of-type', this).text().match(re);
             }).show();
         }
         $("#substr").change(filter_list).keyup(filter_list);
         
-        $("#for_last_query").change(function(){
-            query = $("#for_last_query:checked").length>0 ? last_query : "";
+        $("#for_last_query").click(function(){
+            var pressed = $(this).attr("aria-pressed") !== "true";
+            $(this).attr("aria-pressed", String(pressed));
+            query = pressed ? last_query : "";
             refresh();
         });
 
         function refresh() {
-            $.getJSON("facet", {path:"/author", query: query}, function (facet) {
+            if (facet_request) facet_request.abort();
+            if (author_request) author_request.abort();
+            facet_request = $.getJSON("facet", {path:"/author", query: query}, function (facet) {
                 var max = 0;
                 var filtered = {};
                 for (var i in facet) {
@@ -61,8 +110,8 @@
                     var v = filtered[n];
                     var pct = Math.trunc((1 * v) / max * 100 / 5) * 5;
                     if (pct > 100) pct = 100;
-                    var cls = 'bk' + pct;
-                    html += '<span class="prefix gauge bk'+pct+'">'+esc(n)+'</span>';
+                    var opacity = 0.08 + 0.57 * pct / 100;
+                    html += '<button type="button" class="prefix gauge" style="--count-opacity:'+opacity+'" data-tooltip="Показать авторов на эту букву">'+esc(n)+'</button>';
                 }
                 $("#letters").html(html);
                 if (letter!="") list_on_letter();
@@ -76,7 +125,8 @@
 
         function list_on_letter(){
             $("#list").show();
-            $.getJSON("facet", {path:"/author/"+letter, query: query}, function (facet) {
+            if (author_request) author_request.abort();
+            author_request = $.getJSON("facet", {path:"/author/"+letter, query: query}, function (facet) {
                 var max = 0;
                 for (var i in facet) {
                     var v = +facet[i];
@@ -90,11 +140,11 @@
                     var n = path.substring(10);
                     var pct = Math.trunc((1 * v) / max * 100 / 5) * 5;
                     if (pct > 100) pct = 100;
-                    var cls = 'bk' + pct;
-                    var url = 'home.html?query='+encodeURIComponent('facet:"' + path + '" ' + query);
-                    html += '<tr class="row"><td class="author gauge g'+pct+'"><a class="tdlink" href="'+url+'">'+esc(n)+'</a></td><td class="right">'+v+'</td></tr>';
+                    var url = '/?query='+encodeURIComponent('facet:"' + path + '" ' + query);
+                    html += '<tr class="row"><td class="author gauge" style="--count-share:'+pct+'%"><a class="tdlink" href="'+url+'" data-tooltip="Найти книги этого автора">'+esc(n)+'</a></td><td class="right">'+v+'</td></tr>';
                 }
                 $("#list tbody").html(html);
+                filter_list();
             });
         }
 

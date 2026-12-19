@@ -2,19 +2,41 @@
 <html>
 <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
-    <link rel="stylesheet" href="/porcula/render.css" />
+    <link rel="stylesheet" href="/render.css" />
+    <link rel="stylesheet" href="/i18n.css" />
 </head>
-<body>
+<body data-theme="light">
+<nav class="reader-controls" aria-label="Управление чтением">
+    <a class="goback home-button" href="/" aria-label="Назад, к поиску" data-tooltip="Назад, к поиску">🏠</a>
+    <button class="show_toc" type="button" aria-controls="reader-toc" aria-expanded="false" data-tooltip="Открыть оглавление">Оглавление</button>
+    <label>Размер текста
+        <select id="reader-font" data-tooltip="Изменить размер текста">
+            <option value="16">16</option><option value="18">18</option><option value="20">20</option>
+            <option value="22">22</option><option value="24">24</option>
+        </select>
+    </label>
+    <label>Тема
+        <select id="reader-theme" data-tooltip="Изменить тему читалки">
+            <option value="paper">Бумага</option><option value="light" selected>Светлая</option><option value="dark">Тёмная</option>
+        </select>
+    </label>
+</nav>
 <div id="content">
 {content}
 </div>
-<div class="goback" title="назад" onclick="history.go(-1);"></div>
-<div class="show_toc" title="оглавление"></div>
-<div class="toc" style="display:none"><span class="hide">X</span></div>
+<div id="reader-toc" class="toc" style="display:none" aria-label="Оглавление">
+    <button class="hide" type="button" data-tooltip="Закрыть оглавление">Закрыть</button>
+</div>
+<footer class="site-footer">
+    <a href="https://github.com/anmcarrow/porcula-ng">GitHub</a> ·
+    <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>
+</footer>
 
-<script src="/porcula/jquery-3.8.0.min.js"></script>
-<script src="/porcula/common.js"></script>
-<script src="/porcula/render.js"></script>
+<script src="/jquery-3.8.0.min.js"></script>
+<script src="/common.js"></script>
+<script src="/i18n.js"></script>
+<script src="/render.js"></script>
 </body>
 </html>

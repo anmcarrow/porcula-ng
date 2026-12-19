@@ -5,7 +5,8 @@ use rand::Rng;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
-use tantivy::collector::{Count, FacetCollector, TopDocs};
+use tantivy::collector::{Collector, Count, FacetCollector, SegmentCollector, TopDocs};
+use tantivy::fastfield::FacetReader;
 use tantivy::query::{
     AllQuery, BooleanQuery, EmptyQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, QueryParser,
     QueryParserError, RegexPhraseQuery, RegexQuery, TermQuery,
@@ -15,7 +16,7 @@ use tantivy::schema::{
     SchemaBuilder, TantivyDocument, Term, TextFieldIndexing, TextOptions, Value,
 };
 use tantivy::tokenizer;
-use tantivy::{DocAddress, Order};
+use tantivy::{DocAddress, DocId, Order, Score, Searcher, SegmentReader};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyError};
 
 use crate::letter_replacer::LetterReplacer;
@@ -128,6 +129,148 @@ pub struct QueryParams<'a> {
     pub limit: usize,
     pub offset: usize,
     pub std_parser: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct FormatFilter {
+    fb2: bool,
+    epub: bool,
+}
+
+impl FormatFilter {
+    pub fn parse(value: &str) -> std::result::Result<Option<Self>, &'static str> {
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let mut filter = Self {
+            fb2: false,
+            epub: false,
+        };
+        for format in value.split(',') {
+            match format {
+                "fb2" => filter.fb2 = true,
+                "epub" => filter.epub = true,
+                _ => return Err("Invalid format filter"),
+            }
+        }
+        Ok(Some(filter))
+    }
+
+    fn matches(self, facet: &Facet) -> bool {
+        let parts = facet.to_path();
+        if parts.len() < 3 || parts[0] != "file" {
+            return false;
+        }
+        let filename = parts.last().unwrap_or(&"");
+        let Some((_, extension)) = filename.rsplit_once('.') else {
+            return false;
+        };
+        (self.fb2 && extension.eq_ignore_ascii_case("fb2"))
+            || (self.epub && extension.eq_ignore_ascii_case("epub"))
+    }
+}
+
+struct FormatCollector<C> {
+    inner: C,
+    formats: FormatFilter,
+}
+
+struct FormatSegmentCollector<C> {
+    inner: C,
+    formats: FormatFilter,
+    facets: FacetReader,
+    cache: HashMap<u64, bool>,
+    error: Option<TantivyError>,
+}
+
+impl<C: Collector> Collector for FormatCollector<C> {
+    type Fruit = C::Fruit;
+    type Child = FormatSegmentCollector<C::Child>;
+
+    fn check_schema(&self, schema: &Schema) -> Result<()> {
+        self.inner.check_schema(schema)
+    }
+
+    fn for_segment(&self, id: u32, reader: &SegmentReader) -> Result<Self::Child> {
+        Ok(FormatSegmentCollector {
+            inner: self.inner.for_segment(id, reader)?,
+            formats: self.formats,
+            facets: reader.facet_reader("facet")?,
+            cache: HashMap::new(),
+            error: None,
+        })
+    }
+
+    fn requires_scoring(&self) -> bool {
+        self.inner.requires_scoring()
+    }
+
+    fn merge_fruits(
+        &self,
+        fruits: Vec<Result<<C::Child as SegmentCollector>::Fruit>>,
+    ) -> Result<Self::Fruit> {
+        self.inner
+            .merge_fruits(fruits.into_iter().collect::<Result<Vec<_>>>()?)
+    }
+}
+
+impl<C: SegmentCollector> SegmentCollector for FormatSegmentCollector<C> {
+    type Fruit = Result<C::Fruit>;
+
+    fn collect(&mut self, doc: DocId, score: Score) {
+        let mut matched = false;
+        for ordinal in self.facets.facet_ords(doc) {
+            let matches = match self.cache.get(&ordinal) {
+                Some(matches) => *matches,
+                None => {
+                    let mut facet = Facet::default();
+                    match self.facets.facet_from_ord(ordinal, &mut facet) {
+                        Ok(()) => {
+                            let matches = self.formats.matches(&facet);
+                            self.cache.insert(ordinal, matches);
+                            matches
+                        }
+                        Err(error) => {
+                            self.error = Some(error);
+                            return;
+                        }
+                    }
+                }
+            };
+            if matches {
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            self.inner.collect(doc, score);
+        }
+    }
+
+    fn harvest(self) -> Self::Fruit {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.inner.harvest()),
+        }
+    }
+}
+
+fn collect_with_formats<C: Collector>(
+    searcher: &Searcher,
+    query: &dyn Query,
+    collector: C,
+    formats: Option<FormatFilter>,
+) -> Result<C::Fruit> {
+    match formats {
+        Some(formats) => searcher.search(
+            query,
+            &FormatCollector {
+                inner: collector,
+                formats,
+            },
+        ),
+        None => searcher.search(query, &collector),
+    }
 }
 
 impl Fields {
@@ -634,6 +777,17 @@ impl BookReader {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<TantivyDocument>> {
+        self.search_as_docs_filtered(query, orderby, limit, offset, None)
+    }
+
+    fn search_as_docs_filtered(
+        &self,
+        query: &dyn Query,
+        orderby: OrderBy,
+        limit: usize,
+        offset: usize,
+        formats: Option<FormatFilter>,
+    ) -> Result<Vec<TantivyDocument>> {
         self.check_for_commit()?;
         let searcher = self.reader.searcher();
         debug!("query={:?} orderby={}", query, orderby);
@@ -641,8 +795,12 @@ impl BookReader {
         match orderby {
             OrderBy::Default => {
                 //order by score
-                let top_docs = searcher
-                    .search(query, &TopDocs::with_limit(limit + offset).order_by_score())?;
+                let top_docs = collect_with_formats(
+                    &searcher,
+                    query,
+                    TopDocs::with_limit(limit + offset).order_by_score(),
+                    formats,
+                )?;
                 for (_score, doc_address) in top_docs.iter().skip(offset) {
                     let retrieved_doc = searcher.doc(*doc_address)?;
                     docs.push(retrieved_doc);
@@ -652,12 +810,12 @@ impl BookReader {
                 //dummy sort: get top-N relevant docs, sort by random number and fetch [0..limit)
                 //offset is not applicable
                 let collector = TopDocs::with_limit(MAX_MATCHES_BEFORE_ORDERING).order_by_score();
-                let mut some_docs: Vec<TantivyDocument> = searcher
-                    .search(query, &collector)?
-                    .iter()
-                    .map(|(_score, doc_address)| searcher.doc(*doc_address))
-                    .filter_map(|x| x.ok())
-                    .collect();
+                let mut some_docs: Vec<TantivyDocument> =
+                    collect_with_formats(&searcher, query, collector, formats)?
+                        .iter()
+                        .map(|(_score, doc_address)| searcher.doc(*doc_address))
+                        .filter_map(|x| x.ok())
+                        .collect();
                 let mut rnd = rand::rng();
                 some_docs.sort_by_cached_key(|_| rnd.random::<i64>());
                 for doc in some_docs.into_iter().take(limit) {
@@ -677,7 +835,7 @@ impl BookReader {
                 let collector =
                     TopDocs::with_limit(limit + offset).order_by_fast_field(sort_field, Order::Asc);
                 let sorted_docs: Vec<(Option<u64>, DocAddress)> =
-                    searcher.search(query, &collector)?;
+                    collect_with_formats(&searcher, query, collector, formats)?;
                 docs = sorted_docs
                     .iter()
                     .skip(offset)
@@ -715,10 +873,24 @@ impl BookReader {
     }
 
     pub fn search_as_json(&self, params: &QueryParams) -> Result<String> {
+        self.search_as_json_filtered(params, None)
+    }
+
+    pub fn search_as_json_filtered(
+        &self,
+        params: &QueryParams,
+        formats: Option<FormatFilter>,
+    ) -> Result<String> {
         let query = self.parse_query(params)?;
-        let docs = self.search_as_docs(&query, params.orderby, params.limit, params.offset)?;
+        let docs = self.search_as_docs_filtered(
+            &query,
+            params.orderby,
+            params.limit,
+            params.offset,
+            formats,
+        )?;
         let matches: Vec<String> = docs.iter().map(|doc| doc.to_json(&self.schema)).collect();
-        let total = self.reader.searcher().search(&query, &Count)?;
+        let total = collect_with_formats(&self.reader.searcher(), &query, Count, formats)?;
         Ok(format!(
             "{{\"total\":{},\"matches\":[{}]}}",
             total,

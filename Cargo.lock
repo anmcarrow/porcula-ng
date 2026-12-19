@@ -713,6 +713,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
+
+[[package]]
 name = "htmlescape"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1214,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "porcula"
-version = "0.7.3"
+version = "0.7.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1226,6 +1232,7 @@ dependencies = [
  "deepsize",
  "encoding_rs",
  "env_logger",
+ "html-escape",
  "image",
  "log",
  "mime_guess",

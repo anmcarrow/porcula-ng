@@ -46,10 +46,10 @@ static ASSETS: Lazy<HashMap<&'static str, Asset>> = Lazy::new(|| {
         },
     );
     m.insert(
-        "home.html",
+        "indexupdate.html",
         Asset {
             content_type: "text/html; charset=utf8",
-            content: include_bytes!("../static/home.html"),
+            content: include_bytes!("../static/indexupdate.html"),
         },
     );
     m.insert(
@@ -88,6 +88,27 @@ static ASSETS: Lazy<HashMap<&'static str, Asset>> = Lazy::new(|| {
         },
     );
     m.insert(
+        "i18n.css",
+        Asset {
+            content_type: "text/css; charset=utf8",
+            content: include_bytes!("../static/i18n.css"),
+        },
+    );
+    m.insert(
+        "i18n-catalog.js",
+        Asset {
+            content_type: "application/javascript",
+            content: include_bytes!("../static/i18n-catalog.js"),
+        },
+    );
+    m.insert(
+        "i18n.js",
+        Asset {
+            content_type: "application/javascript",
+            content: include_bytes!("../static/i18n.js"),
+        },
+    );
+    m.insert(
         "jqcloud-2.0.3.min.js",
         Asset {
             content_type: "application/javascript",
@@ -122,9 +143,42 @@ static ASSETS: Lazy<HashMap<&'static str, Asset>> = Lazy::new(|| {
             content: include_bytes!("../static/genre-map.txt"),
         },
     );
+    m.insert(
+        "genre-labels.json",
+        Asset {
+            content_type: "application/json; charset=utf8",
+            content: include_bytes!("../static/genre-labels.json"),
+        },
+    );
     m
 });
 
 pub fn get(filename: &str) -> Option<&Asset> {
     ASSETS.get(filename)
+}
+
+#[test]
+fn localization_catalog_has_complete_matching_parameters() {
+    let source = include_str!("../static/i18n-catalog.js");
+    let json = source
+        .strip_prefix("window.PORCULA_MESSAGES = ")
+        .unwrap()
+        .trim()
+        .strip_suffix(';')
+        .unwrap();
+    let messages: HashMap<String, [String; 3]> = serde_json::from_str(json).unwrap();
+    let parameter = regex::Regex::new(r"\{(\w+)\}").unwrap();
+    for (key, values) in messages {
+        let parameters = |value: &str| {
+            let mut names = parameter
+                .captures_iter(value)
+                .map(|capture| capture[1].to_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        assert!(values.iter().all(|value| !value.is_empty()), "{key}");
+        assert_eq!(parameters(&values[0]), parameters(&values[1]), "{key}");
+        assert_eq!(parameters(&values[0]), parameters(&values[2]), "{key}");
+    }
 }

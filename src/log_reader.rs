@@ -18,15 +18,27 @@ pub fn read<P: AsRef<Path>>(path: P, page: isize, page_size: usize) -> Result<St
 
 pub fn read_backward<P: AsRef<Path>>(path: P, page: usize, page_size: usize) -> Result<String> {
     let f = File::open(path)?;
+    if page == 0 || page_size == 0 {
+        return Ok(String::new());
+    }
     let mut f = BufReader::new(f);
     f.seek(SeekFrom::End(0))?;
     let mut pos = f.stream_position()?;
-    let mut line_total = page_size * page + 1; // assume file ends with NEW-LINE
+    let mut line_total = page_size * page;
+    if pos > 0 {
+        f.seek(SeekFrom::End(-1))?;
+        let mut last_byte = [0];
+        f.read_exact(&mut last_byte)?;
+        if last_byte[0] == b'\n' {
+            line_total += 1;
+        }
+    }
     let mut buf = [0; CHUNK_SIZE as usize];
     'OUTER: while pos > 0 {
+        let end = pos;
         pos = pos.saturating_sub(CHUNK_SIZE);
         f.seek(SeekFrom::Start(pos))?;
-        let bytes = f.read(buf.as_mut())?;
+        let bytes = f.read(&mut buf[..(end - pos) as usize])?;
         for i in (0..bytes).rev().filter(|i| buf[*i] == 0x0A) {
             line_total -= 1;
             if line_total == 0 {

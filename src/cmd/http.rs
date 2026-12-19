@@ -49,13 +49,6 @@ impl Request {
             .into_owned()
     }
 
-    pub fn remove_prefix(&self, prefix: &str) -> Option<Self> {
-        let remainder = self.raw_url.strip_prefix(prefix)?;
-        let mut request = self.clone();
-        request.raw_url = remainder.to_owned();
-        Some(request)
-    }
-
     pub fn get_param(&self, name: &str) -> Option<String> {
         let query = self.raw_url.split_once('?')?.1;
         let name_pattern = format!("{name}=");

@@ -15,12 +15,11 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use crate::cmd::*;
-use crate::fts::{BookMeta, OrderBy, QueryParams};
+use crate::fts::{BookMeta, FormatFilter, OrderBy, QueryParams};
 use crate::sort::LocalString;
 use crate::tr;
 
 const CACHE_IMMUTABLE: u64 = 31_536_000;
-const CACHE_STATIC_ASSET: u64 = 86_400;
 const OPDS_PAGE_ENTRIES: usize = 20;
 
 type IndexerProcess = Arc<Mutex<Option<Child>>>;
@@ -29,6 +28,7 @@ struct ServerState {
     app: Application,
     fts: BookReader,
     genre_map: GenreMap,
+    opds_genres: HashMap<String, String>,
     indexer_process: IndexerProcess,
 }
 
@@ -36,6 +36,14 @@ struct ServerState {
 struct ProcessState {
     id: Option<u32>,
     code: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct IndexStatus {
+    running: bool,
+    pid: Option<u32>,
+    exit_code: Option<i32>,
+    log: Vec<String>,
 }
 
 pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
@@ -65,7 +73,7 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     );
     info!("{:?}", &app.index_settings.options);
     info!(
-        "{}: http://{}/porcula/home.html",
+        "{}: http://{}/",
         tr!["Application", "Приложение"],
         &args.listen
     );
@@ -73,10 +81,12 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         Ok(x) => x,
         Err(e) => return ProcessResult::ConfigError(e),
     };
+    let opds_genres = opds_genre_labels(&genre_map.translation);
     let state = Arc::new(ServerState {
         app,
         fts,
         genre_map,
+        opds_genres,
         indexer_process: Arc::new(Mutex::new(None)),
     });
     let runtime = match tokio::runtime::Runtime::new() {
@@ -96,6 +106,20 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
     }
 }
 
+fn opds_genre_labels(original: &HashMap<String, String>) -> HashMap<String, String> {
+    if *MESSAGE_LANG == "ru" {
+        return original.clone();
+    }
+    let labels = genre_labels();
+    original
+        .iter()
+        .map(|(code, fallback)| {
+            let label = labels.get(code).map_or(fallback, |entry| &entry[0]);
+            (code.clone(), label.clone())
+        })
+        .collect()
+}
+
 async fn serve_request(
     State(state): State<Arc<ServerState>>,
     request: axum::http::Request<Body>,
@@ -110,13 +134,102 @@ async fn serve_request(
     }
 }
 
+fn static_override(filename: &str) -> Option<Vec<u8>> {
+    let root = Path::new(DEFAULT_ASSETS_DIR).canonicalize().ok()?;
+    let file = root.join(filename).canonicalize().ok()?;
+    if !file.starts_with(root) {
+        return None;
+    }
+    std::fs::read(file).ok()
+}
+
+fn parse_ui_catalog(data: &[u8]) -> Option<HashMap<String, [String; 3]>> {
+    let text = std::str::from_utf8(data).ok()?.trim();
+    let json = text
+        .strip_prefix("window.PORCULA_MESSAGES = ")?
+        .trim()
+        .strip_suffix(';')?;
+    serde_json::from_str(json).ok()
+}
+
+fn genre_labels() -> HashMap<String, [String; 2]> {
+    let filename = "genre-labels.json";
+    let builtin = assets::get(filename).expect("Genre labels not found");
+    let mut labels: HashMap<String, [String; 2]> =
+        serde_json::from_slice(builtin.content).expect("Invalid built-in genre labels");
+    if let Some(local) = static_override(filename)
+        && let Ok(overrides) = serde_json::from_slice::<HashMap<String, [String; 2]>>(&local)
+    {
+        for (code, entry) in overrides {
+            if let Some(original) = labels.get_mut(&code) {
+                for (value, replacement) in original.iter_mut().zip(entry) {
+                    if !replacement.is_empty() {
+                        *value = replacement;
+                    }
+                }
+            } else if entry.iter().all(|value| !value.is_empty()) {
+                labels.insert(code, entry);
+            }
+        }
+    }
+    labels
+}
+
+fn localized_script() -> Vec<u8> {
+    let builtin = assets::get("i18n-catalog.js").expect("UI catalogue not found");
+    let mut messages = parse_ui_catalog(builtin.content).expect("Invalid built-in UI catalogue");
+    if let Some(local) = static_override("i18n-catalog.js")
+        && let Some(overrides) = parse_ui_catalog(&local)
+    {
+        for (key, entry) in overrides {
+            if let Some(original) = messages.get_mut(&key) {
+                for (value, replacement) in original.iter_mut().zip(entry) {
+                    if !replacement.is_empty() {
+                        *value = replacement;
+                    }
+                }
+            } else if entry.iter().all(|value| !value.is_empty()) {
+                messages.insert(key, entry);
+            }
+        }
+    }
+    let mut result = format!(
+        "window.PORCULA_MESSAGES = {};\nwindow.PORCULA_GENRE_LABELS = {};\n",
+        serde_json::to_string(&messages).expect("Could not serialize UI catalogue"),
+        serde_json::to_string(&genre_labels()).expect("Could not serialize genre labels")
+    )
+    .into_bytes();
+    let runtime = static_override("i18n.js").unwrap_or_else(|| {
+        assets::get("i18n.js")
+            .expect("UI localization runtime not found")
+            .content
+            .to_vec()
+    });
+    result.extend_from_slice(&runtime);
+    result
+}
+
 fn dispatch(request: &Request, state: &ServerState) -> Response {
     debug!("req {}", request.raw_url());
-    let stripped = request.remove_prefix(DEFAULT_BASE_URL);
-    let req = stripped.as_ref().unwrap_or(request);
+    let req = request;
     let path = req.url();
-    {
-        let relative = path.trim_start_matches('/');
+    if req.method == axum::http::Method::GET {
+        let relative = match req.raw_path() {
+            "/" => "index.html",
+            "/indexupdate" => "indexupdate.html",
+            "/authors" => "authors.html",
+            "/genres" => "genres.html",
+            "/keywords" => "keywords.html",
+            _ if path.ends_with(".html") || path.ends_with(".htm") => "",
+            _ => path.trim_start_matches('/'),
+        };
+        if relative == "i18n.js" {
+            return Response::from_data("application/javascript", localized_script())
+                .with_no_cache();
+        }
+        if relative == "genre-labels.json" {
+            return Response::json(&genre_labels()).with_no_cache();
+        }
         if Path::new(relative)
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
@@ -134,26 +247,11 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     Some("txt") => "text/plain; charset=utf8",
                     _ => guessed.as_ref(),
                 };
-                let etag = resolved
-                    .metadata()
-                    .ok()
-                    .and_then(|metadata| metadata.modified().ok())
-                    .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|modified| (modified.as_secs() ^ 0xd3f4_0305_c9f8_e911_u64).to_string());
-                let mut response = Response::from_data(mime, data).with_public_cache(3600);
-                if let Some(etag) = etag {
-                    if req.header("If-None-Match") == Some(etag.as_str()) {
-                        response.status = 304;
-                        response.data.clear();
-                    }
-                    response.headers.push(("etag".into(), etag));
-                }
-                return response;
+                return Response::from_data(mime, data).with_no_cache();
             }
         }
-        if let Some(asset) = path.split('/').nth(1).and_then(assets::get) {
-            return Response::from_data(asset.content_type, asset.content)
-                .with_public_cache(CACHE_STATIC_ASSET);
+        if let Some(asset) = assets::get(relative) {
+            return Response::from_data(asset.content_type, asset.content).with_no_cache();
         }
     }
     let Some(path) = req.raw_path().strip_prefix('/') else {
@@ -165,7 +263,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
     let genres = &state.genre_map;
     match (req.method.as_str(), parts.as_slice()) {
         ("GET", ["about"]) => Response::json(&APP_INFO),
-        ("GET", ["index", "info"]) => handler_index_info(req, app, fts),
+        ("GET", ["indexupdate", "info"]) => handler_index_info(req, app, fts),
         ("GET", ["search"]) => handler_search(req, fts),
         ("GET", ["facet"]) => handler_facet(req, fts),
         ("GET", ["genre", "translation"]) => Response::json(&genres.translation),
@@ -192,29 +290,36 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     "default"
                 },
                 page,
-                &genres.translation,
+                &state.opds_genres,
                 fts,
             ),
             Err(_) => Response::empty_404(),
         },
-        ("GET", ["opds", "author"]) => opds_facet(req, "author", None, "Авторы", None, fts),
+        ("GET", ["opds", "author"]) => {
+            opds_facet(req, "author", None, tr!["Authors", "Авторы"], None, fts)
+        }
         ("GET", ["opds", "author", prefix]) => opds_facet(
             req,
             "author",
             Some(&decode_part(prefix)),
-            "Авторы",
+            tr!["Authors", "Авторы"],
             None,
             fts,
         ),
-        ("GET", ["opds", "genre"]) => {
-            opds_facet(req, "genre", None, "Жанры", Some(&genres.translation), fts)
-        }
+        ("GET", ["opds", "genre"]) => opds_facet(
+            req,
+            "genre",
+            None,
+            tr!["Genres", "Жанры"],
+            Some(&state.opds_genres),
+            fts,
+        ),
         ("GET", ["opds", "genre", prefix]) => opds_facet(
             req,
             "genre",
             Some(&decode_part(prefix)),
-            "Жанры",
-            Some(&genres.translation),
+            tr!["Genres", "Жанры"],
+            Some(&state.opds_genres),
             fts,
         ),
         ("GET", ["opds", kind @ ("author" | "genre"), prefix, name, page]) => {
@@ -228,16 +333,17 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     ),
                     "title",
                     page,
-                    &genres.translation,
+                    &state.opds_genres,
                     fts,
                 ),
                 Err(_) => Response::empty_404(),
             }
         }
-        ("GET", ["index", "log"]) => get_index_log(req, app),
-        ("GET", ["index", "state"]) => get_indexer_state(req, &state.indexer_process),
-        ("POST", ["index", "start"]) => index_start(req, app, &state.indexer_process),
-        ("POST", ["index", "stop"]) => index_stop(req, &state.indexer_process),
+        ("GET", ["indexupdate", "log"]) => get_index_log(req, app),
+        ("GET", ["indexupdate", "events"]) => get_index_events(app),
+        ("GET", ["indexupdate", "status"]) => get_indexer_status(app, &state.indexer_process),
+        ("POST", ["indexupdate", "start"]) => index_start(req, app, &state.indexer_process),
+        ("POST", ["indexupdate", "stop"]) => index_stop(req, &state.indexer_process),
         _ => Response::empty_404(),
     }
 }
@@ -270,9 +376,9 @@ fn root_url(req: &Request) -> String {
     format!("{proto}://{host}")
 }
 
-// Request -> ("http://server:port", "/prefix/path")
+// Request -> ("http://server:port", "/path?query")
 fn split_request_url(req: &Request) -> (String, String) {
-    (root_url(req), format!("/porcula{}", req.url()))
+    (root_url(req), req.raw_url().to_owned())
 }
 
 fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Response {
@@ -291,6 +397,10 @@ fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Re
 fn handler_search(req: &Request, fts: &BookReader) -> Response {
     match req.get_param("query") {
         Some(query) => {
+            let formats = match FormatFilter::parse(&req.get_param("formats").unwrap_or_default()) {
+                Ok(formats) => formats,
+                Err(error) => return Response::text(error).with_status_code(400),
+            };
             let limit: usize = req
                 .get_param("page_size")
                 .unwrap_or_default()
@@ -300,18 +410,21 @@ fn handler_search(req: &Request, fts: &BookReader) -> Response {
                 .get_param("page")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_default();
-            match fts.search_as_json(&QueryParams {
-                query: &query,
-                stemming: req.get_param("stemming").unwrap_or_default() == "1",
-                disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
-                orderby: req
-                    .get_param("order")
-                    .and_then(|s| OrderBy::from_str(&s).ok())
-                    .unwrap_or_default(),
-                limit,
-                offset: page * limit,
-                std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
-            }) {
+            match fts.search_as_json_filtered(
+                &QueryParams {
+                    query: &query,
+                    stemming: req.get_param("stemming").unwrap_or_default() == "1",
+                    disjunction: req.get_param("disjunction").unwrap_or_default() == "1",
+                    orderby: req
+                        .get_param("order")
+                        .and_then(|s| OrderBy::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    limit,
+                    offset: page * limit,
+                    std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
+                },
+                formats,
+            ) {
                 Ok(json) => Response::from_data("application/json", json).with_no_cache(),
                 Err(e) => Response::text(e.to_string()).with_status_code(500),
             }
@@ -362,8 +475,14 @@ fn handler_render(
     let ext = file_extension(filename);
     match app.book_formats.get(&ext.as_ref()) {
         Some(book_format) => {
-            let raw = read_zipped_file(&app.books_path, zipfile, filename);
-            let (title, content) = book_format.render_to_html(&raw).unwrap(); //result is Vec<u8> but valid UTF-8
+            let raw = match read_zipped_file(&app.books_path, zipfile, filename) {
+                Ok(content) => content,
+                Err(response) => return response,
+            };
+            let (title, content) = match book_format.render_to_html(&raw) {
+                Ok(rendered) => rendered,
+                Err(error) => return Response::text(error).with_status_code(422),
+            };
             const TEMPLATE: &str = "render.html";
             const TEMPLATE_SIZE: usize = 1000; //approximate
             let template = Path::new(DEFAULT_ASSETS_DIR).join(TEMPLATE);
@@ -396,7 +515,7 @@ fn handler_render(
                 start = found + substr.len();
             }
             html.push_str(&tmpl[start..]);
-            Response::from_data("text/html", html).with_public_cache(CACHE_IMMUTABLE)
+            Response::from_data("text/html", html).with_no_cache()
         }
         None => Response::empty_404(),
     }
@@ -405,7 +524,10 @@ fn handler_render(
 fn handler_file(_req: &Request, app: &Application, zipfile: &str, filename: &str) -> Response {
     match app.book_formats.get(&file_extension(filename).as_ref()) {
         Some(book_format) => {
-            let content = read_zipped_file(&app.books_path, zipfile, filename);
+            let content = match read_zipped_file(&app.books_path, zipfile, filename) {
+                Ok(content) => content,
+                Err(response) => return response,
+            };
             Response::from_data(book_format.content_type(), content)
                 .with_public_cache(CACHE_IMMUTABLE)
         }
@@ -436,7 +558,7 @@ fn handler_opensearch_xml(req: &Request) -> Response {
     <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
       <ShortName>Porcula</ShortName>
       <Description>Library search</Description>
-      <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="{}/porcula/opds/search/title/{{searchTerms}}/0"/>
+      <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="{}/opds/search/title/{{searchTerms}}/0"/>
       <Language>ru-RU</Language>
       <OutputEncoding>UTF-8</OutputEncoding>
       <InputEncoding>UTF-8</InputEncoding>
@@ -446,15 +568,29 @@ fn handler_opensearch_xml(req: &Request) -> Response {
     Response::from_data("application/opensearchdescription+xml", content)
 }
 
-pub fn read_zipped_file(books_path: &Path, zipfile: &str, filename: &str) -> Vec<u8> {
+fn read_zipped_file(books_path: &Path, zipfile: &str, filename: &str) -> Result<Vec<u8>, Response> {
     let zip_path = books_path.join(zipfile);
-    let reader = std::fs::File::open(zip_path).unwrap();
+    let reader = std::fs::File::open(zip_path).map_err(|_| Response::empty_404())?;
     let buffered = std::io::BufReader::new(reader);
-    let mut zip = zip::ZipArchive::new(buffered).unwrap();
-    let mut file = zip.by_name(filename).unwrap();
+    let mut zip = zip::ZipArchive::new(buffered).map_err(|_| Response::empty_404())?;
+    let mut file = zip.by_name(filename).map_err(|_| Response::empty_404())?;
+    let is_epub = file_extension(filename) == ".epub";
+    if is_epub && file.size() > crate::epub_parser::MAX_EPUB_SIZE {
+        return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
+    }
     let mut content = vec![];
-    file.read_to_end(&mut content).unwrap();
-    content
+    if is_epub {
+        file.take(crate::epub_parser::MAX_EPUB_SIZE + 1)
+            .read_to_end(&mut content)
+            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+        if content.len() as u64 > crate::epub_parser::MAX_EPUB_SIZE {
+            return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
+        }
+    } else {
+        file.read_to_end(&mut content)
+            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+    }
+    Ok(content)
 }
 
 fn atom_nav_mime_type() -> Option<&'static str> {
@@ -484,12 +620,12 @@ fn opds_response(
     prev_url: Option<String>,
     next_url: Option<String>,
 ) -> Response {
-    let abs_url = format!("{root}/porcula{path}",);
+    let abs_url = format!("{root}{path}");
     let mut links = vec![
         Link::new(&abs_url, "self", Some(kind.mime_type())),
-        Link::new("/porcula/opds", "start", atom_nav_mime_type()),
+        Link::new("/opds", "start", atom_nav_mime_type()),
         Link::new(
-            "/porcula/opensearch",
+            "/opensearch",
             "search",
             Some("application/opensearchdescription+xml"),
         ),
@@ -522,7 +658,7 @@ fn opds_root(req: &Request, fts: &BookReader) -> Response {
         ("m:1", "author", tr!["By author", "По авторам"]),
         ("m:2", "genre", tr!["By genre", "По жанрам"]),
     ] {
-        let rel_url = format!("/porcula/opds/{path}");
+        let rel_url = format!("/opds/{path}");
         let links = vec![
             Link::new(format!("{root_url}{rel_url}"), "alternate", None),
             Link::new(rel_url, "subsection", atom_nav_mime_type()),
@@ -553,7 +689,7 @@ fn opds_search_where(req: &Request, query: &str) -> Response {
         ("body", tr!["Search in book text", "Поиск по тексту книги"]),
         ("sequence", tr!["Search in series", "Поиск по серии книг"]),
     ] {
-        let rel_url = format!("/porcula/opds/search/{field}/{}/0", urlenc(query));
+        let rel_url = format!("/opds/search/{field}/{}/0", urlenc(query));
         let links = vec![
             Link::new(format!("{root_url}{rel_url}"), "alternate", None),
             Link::new(rel_url, "subsection", atom_nav_mime_type()),
@@ -618,7 +754,7 @@ fn opds_facet(
                 if prefix.is_some() {
                     path.push_str("/0");
                 }
-                let rel_url = format!("/porcula/opds{}", &path);
+                let rel_url = format!("/opds{}", &path);
                 let abs_url = format!("{}{}", &root_url, &rel_url);
                 let links = vec![
                     Link::new(&abs_url, "alternate", None),
@@ -652,15 +788,10 @@ fn opds_search_books(
     fts: &BookReader,
 ) -> Response {
     let (root_url, req_path) = split_request_url(req);
-    //split path to base and page
-    let mut path_parts = req_path.split('/').map(urlenc).collect::<Vec<String>>();
-    let prev_url = if page == 0 || path_parts.len() < 2 {
-        None
-    } else {
-        let n = path_parts.len() - 1;
-        path_parts[n] = format!("{}", page - 1);
-        Some(path_parts.join("/"))
-    };
+    let base_path = req.raw_path().rsplit_once('/').map(|(base, _)| base);
+    let query_suffix = req.raw_url().find('?').map_or("", |n| &req.raw_url()[n..]);
+    let page_url = |page| base_path.map(|base| format!("{base}/{page}{query_suffix}"));
+    let prev_url = page.checked_sub(1).and_then(page_url);
     let params = QueryParams {
         query,
         orderby: OrderBy::from_str(orderby).unwrap_or_default(),
@@ -673,9 +804,7 @@ fn opds_search_books(
             let next_url = if data.len() < OPDS_PAGE_ENTRIES {
                 None
             } else {
-                let n = path_parts.len() - 1;
-                path_parts[n] = format!("{}", page + 1);
-                Some(path_parts.join("/"))
+                page.checked_add(1).and_then(page_url)
             };
             let mut e = Vec::new();
             for i in data {
@@ -696,13 +825,9 @@ fn opds_search_books(
 }
 
 fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String, String>) -> Entry {
-    let rel_url = format!(
-        "/porcula/book/{}/{}",
-        urlenc(&book.zipfile),
-        urlenc(&book.filename)
-    );
+    let rel_url = format!("/book/{}/{}", urlenc(&book.zipfile), urlenc(&book.filename));
     let cover_url = format!(
-        "/porcula/cover/{}/{}",
+        "/cover/{}/{}",
         urlenc(&book.zipfile),
         urlenc(&book.filename)
     );
@@ -712,7 +837,11 @@ fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String,
         Link::new(
             &rel_url,
             "http://opds-spec.org/acquisition/open-access",
-            Some("application/fb2"),
+            Some(if file_extension(&book.filename) == ".epub" {
+                "application/epub+zip"
+            } else {
+                "application/fb2"
+            }),
         ),
     ];
     if book.has_cover {
@@ -776,10 +905,34 @@ fn get_index_log(req: &Request, app: &Application) -> Response {
     }
 }
 
-fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
+fn get_index_events(app: &Application) -> Response {
+    let path = app.index_path.join("index.events.jsonl");
+    let events = match crate::log_reader::read(path, -1, 100) {
+        Ok(text) => text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| {
+                event.get("code").and_then(|code| code.as_str()).is_some()
+                    && event
+                        .get("params")
+                        .and_then(|params| params.as_object())
+                        .is_some()
+            })
+            .collect::<Vec<_>>(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            log::error!("Failed to read indexing events: {error}");
+            return Response::json(&serde_json::json!({"error": "Failed to read indexing events"}))
+                .with_status_code(500)
+                .with_no_cache();
+        }
+    };
+    Response::json(&events).with_no_cache()
+}
+
+fn process_state(child: &mut Option<Child>) -> ProcessState {
     let mut state = ProcessState::default();
-    let mut guard = index_process.lock().unwrap();
-    if let Some(ref mut child) = *guard {
+    if let Some(child) = child {
         state.id = Some(child.id());
         if let Ok(Some(exit_status)) = child.try_wait() {
             state.id = None;
@@ -789,13 +942,39 @@ fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
     state
 }
 
+fn check_indexer_state(index_process: &IndexerProcess) -> ProcessState {
+    process_state(&mut index_process.lock().unwrap())
+}
+
 fn get_indexer_state(_req: &Request, indexer_process: &IndexerProcess) -> Response {
     let state = check_indexer_state(indexer_process);
     Response::json::<ProcessState>(&state)
 }
 
-fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProcess) -> Response {
+fn get_indexer_status(app: &Application, indexer_process: &IndexerProcess) -> Response {
     let state = check_indexer_state(indexer_process);
+    let log = match crate::log_reader::read(app.index_path.join("index.log"), -1, 10) {
+        Ok(log) => log.lines().map(str::to_owned).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            log::error!("Failed to read index log: {error}");
+            return Response::json(&serde_json::json!({"error": "Failed to read index log"}))
+                .with_status_code(500)
+                .with_no_cache();
+        }
+    };
+    Response::json(&IndexStatus {
+        running: state.id.is_some(),
+        pid: state.id,
+        exit_code: state.code,
+        log,
+    })
+    .with_no_cache()
+}
+
+fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProcess) -> Response {
+    let mut guard = indexer_process.lock().unwrap();
+    let state = process_state(&mut guard);
     if let Some(pid) = state.id {
         let text = format!("Indexer still running, pid={pid}");
         return Response::text(text).with_status_code(409);
@@ -804,33 +983,30 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
     let mut log_path = index_path.clone();
     log_path.push("index.log");
     let executable = std::env::current_exe().unwrap();
-    let log_file1 = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .unwrap();
-    let log_file2 = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .unwrap();
+    let log_file1 = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => file,
+        Err(error) => return Response::text(error.to_string()).with_status_code(500),
+    };
+    let log_file2 = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => file,
+        Err(error) => return Response::text(error.to_string()).with_status_code(500),
+    };
     let stdout = Stdio::from(log_file1);
     let stderr = Stdio::from(log_file2);
     let child = Command::new(executable)
         .arg("-i")
         .arg(index_path)
+        .arg("--books-dir")
+        .arg(&app.books_path)
         .arg("index")
+        .env("PORCULA_INDEX_EVENTS", "1")
         .stdout(stdout)
         .stderr(stderr)
         .spawn();
     match child {
         Ok(c) => {
-            {
-                // mutex scope
-                let indexer_process = indexer_process.clone();
-                let mut guard = indexer_process.lock().unwrap();
-                *guard = Some(c);
-            }
+            *guard = Some(c);
+            drop(guard);
             get_indexer_state(req, indexer_process)
         }
         Err(e) => Response::text(e.to_string()).with_status_code(500),
@@ -838,6 +1014,9 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
 }
 
 fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
+    let Some(pid) = check_indexer_state(indexer_process).id else {
+        return get_indexer_state(req, indexer_process);
+    };
     // try cancel indexing nicely
     if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
         debug!("sending STOP signal to indexing process");
@@ -851,8 +1030,12 @@ fn index_stop(req: &Request, indexer_process: &IndexerProcess) -> Response {
         // mutex scope
         let indexer_process = indexer_process.clone();
         let mut guard = indexer_process.lock().unwrap();
-        if let Some(ref mut child) = *guard {
-            child.kill().unwrap();
+        if let Some(ref mut child) = *guard
+            && child.id() == pid
+            && matches!(child.try_wait(), Ok(None))
+            && let Err(error) = child.kill()
+        {
+            return Response::text(error.to_string()).with_status_code(500);
         }
     }
     get_indexer_state(req, indexer_process)
@@ -925,7 +1108,7 @@ mod opds_tests {
         assert_eq!(self_links[0].0, id);
         assert_eq!(self_links[0].1.as_deref(), Some(kind.mime_type()));
         assert_eq!(links(feed, "start")[0].1.as_deref(), atom_nav_mime_type());
-        assert_eq!(links(feed, "search")[0].0, "/porcula/opensearch");
+        assert_eq!(links(feed, "search")[0].0, "/opensearch");
         assert_eq!(
             links(feed, "search")[0].1.as_deref(),
             Some("application/opensearchdescription+xml")
@@ -995,7 +1178,7 @@ mod opds_tests {
             description
                 .contains(r#"type="application/atom+xml;profile=opds-catalog;kind=acquisition""#)
         );
-        assert!(description.contains("/porcula/opds/search/title/{searchTerms}/0"));
+        assert!(description.contains("/opds/search/title/{searchTerms}/0"));
     }
 
     #[test]
@@ -1024,8 +1207,8 @@ mod opds_tests {
             "/opds/search/title/test/1?x=1&y=\"2\"",
             vec![entry],
             OpdsFeedKind::Acquisition,
-            Some("/porcula/opds/search/title/test/0".into()),
-            Some("/porcula/opds/search/title/test/2".into()),
+            Some("/opds/search/title/test/0".into()),
+            Some("/opds/search/title/test/2".into()),
         ));
         parse_feed(&body, &headers, OpdsFeedKind::Acquisition);
         let doc = Document::parse(&body).unwrap();
