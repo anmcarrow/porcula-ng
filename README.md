@@ -1,4 +1,4 @@
-# porcula-ng
+# Porcula-NG
 
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
 [![RustSec audit](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
@@ -6,18 +6,24 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
-(FB2) files stored in ZIP archives. It provides full-text search, an OPDS API, a minimal web interface and in-browser 
-book viewer. It created and developing as a small and fast alternative for a more complex and resource-consuming 
-"home e-library" selfhosted services.
+(FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
-Porcula-NG is an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
+Porcula-NG is also an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
 
 This version is regularly updated and tested on Docker/Podman on Linux and MacOS hosts. The current
 GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
+## Who Porcula Is For
+- Tiny rack / miny rack homelab owners who prefer run a low-mem services on their boxes.
+- Self-hosters with a huge (like, in TBs) private e-book catalogs.
+- Humble readers with OPDS-abled devices/apps like [CrossPoint](https://crosspointreader.com/) or [KOReader](https://koreader.rocks/).
+- People managing that prefer to have a big, fast and self-sufficient sources of knowledge somwhere around.
+
 ## Features
 
-- Index FB2 books in ZIP archives, including titles, authors, annotations and
+![](./docs/images/screenshot.png)
+
+- Index FB2 and EPUB books in ZIP archives, including titles, authors, annotations and
   book text.
 - Search using a partially Lucene-compatible syntax, with optional stemming.
 - Browse authors and genres through the web UI or an OPDS client.
@@ -84,6 +90,18 @@ reindex clears the selected index**; check the index path before running it.
 Existing indexes retain their saved language filters. For example, use
 `porcula index full --lang=any` to rebuild an existing index for all languages.
 
+EPUB 2 and 3 books with UTF-8 XML/XHTML and an XHTML reading order are
+supported. Encrypted EPUBs (including those with `META-INF/encryption.xml`),
+other spine formats and malformed files are not supported. EPUB files are
+limited to 128 MiB, individual uncompressed resources to 32 MiB, and total
+resources read per book to 128 MiB. The browser reader removes scripts,
+styles, external resources and links; local raster images are displayed.
+Original EPUB files remain available for download.
+
+Archives indexed before EPUB support may already be marked complete. Rebuild
+the index with `porcula index full` to include previously ignored EPUBs, after
+checking the selected index path; this clears the existing index.
+
 ## Run
 
 After indexing, start the server:
@@ -106,7 +124,10 @@ Read [Security](#security) before exposing the service to other devices.
 
 The web UI supports title and text search, author and genre browsing, and
 reading books in a new browser tab. Search results provide **Read**, **Download**
-and **Details** actions. The reader offers text-size and theme settings, and
+and **Details** actions. The FB2 and EPUB buttons filter results by format;
+when neither is selected, all formats are shown. The `/search` endpoint also
+accepts `formats=fb2`, `formats=epub` or `formats=fb2,epub`; an empty or
+omitted parameter includes all formats. The reader offers text-size and theme settings, and
 stores them and reading progress locally in the browser. Substring,
 regular-expression and fuzzy searches are available but can be slow.
 
