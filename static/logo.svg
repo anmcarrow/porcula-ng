@@ -24,9 +24,9 @@
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
      inkscape:document-units="mm"
-     inkscape:zoom="0.91846942"
-     inkscape:cx="131.74091"
-     inkscape:cy="118.13132"
+     inkscape:zoom="5.1956476"
+     inkscape:cx="238.27636"
+     inkscape:cy="124.2386"
      inkscape:window-width="2560"
      inkscape:window-height="1382"
      inkscape:window-x="1800"
@@ -112,11 +112,11 @@
        sodipodi:nodetypes="sccccccccccccccccccccccccccccccccccccsccssssssssscccss" />
     <path
        style="fill:none;fill-opacity:1;stroke:#241c1f;stroke-width:1.1;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
-       d="m 103.64689,161.65877 c 9.18245,-0.27683 20.12945,4.63277 26.99702,8.02978"
+       d="m 103.64689,161.65877 c 9.18245,-0.27683 20.43499,4.48 27.30256,7.87701"
        id="path35"
        sodipodi:nodetypes="cc" />
     <ellipse
-       style="fill:url(#linearGradient43);fill-opacity:1;stroke:#000000;stroke-width:2.00001;stroke-dasharray:none;paint-order:stroke fill markers"
+       style="fill:url(#linearGradient43);fill-opacity:1;stroke:#241c1f;stroke-width:2.00001;stroke-dasharray:none;paint-order:stroke fill markers;stroke-opacity:1"
        id="ellipse35"
        cx="212.44296"
        cy="18.587275"

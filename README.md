@@ -1,3 +1,4 @@
+![](./static/logo.png)
 # Porcula-NG
 
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
