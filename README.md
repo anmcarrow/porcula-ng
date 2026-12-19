@@ -9,6 +9,9 @@
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
 (FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
+**Search inside books, not just their catalogue metadata.** Unlike a
+metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula builds its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself. 
+
 Porcula-NG is also an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
 
 This version is regularly updated and tested on Docker/Podman on Linux and MacOS hosts. The current
@@ -26,7 +29,8 @@ GitHub Actions workflow runs on Linux; it does not yet test macOS.
 
 - Index FB2 and EPUB books in ZIP archives, including titles, authors, annotations and
   book text.
-- Search using a partially Lucene-compatible syntax, with optional stemming.
+- Search book text and metadata using a partially Lucene-compatible syntax,
+  with optional stemming.
 - Browse authors and genres through the web UI or an OPDS client.
 - Read indexed books in the browser or download them to another application.
 - Run locally as a native executable or in a container.
@@ -124,7 +128,11 @@ porcula server --listen=0.0.0.0:5678
 Read [Security](#security) before exposing the service to other devices.
 
 The web UI supports title and text search, author and genre browsing, and
-reading books in a new browser tab. Search results provide **Read**, **Download**
+reading books in a new browser tab. An unqualified query searches indexed book
+text as well as metadata; use **in book's text** or a query such as `body:compass`
+to search only the book text. Text must have been included when the index was
+created; stemming is off by default and can be enabled when indexing.
+Search results provide **Read**, **Download**
 and **Details** actions. The FB2 and EPUB buttons filter results by format;
 when neither is selected, all formats are shown. The `/search` endpoint also
 accepts `formats=fb2`, `formats=epub` or `formats=fb2,epub`; an empty or
