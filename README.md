@@ -260,8 +260,7 @@ can make a lot of grunting on your book-filled HDDs.
 
 ### 0.7.5
 
-- Redesigned the web interface and reader, and added English, Ukrainian and
-  Russian interface languages.
+- Redesigned the web interface and reader, and added multilang support.
 - Added EPUB indexing, search, downloads, browser reading and OPDS acquisition,
   plus FB2 and EPUB search filters.
 - New indexes include all languages by default. Archives previously indexed
