@@ -10,7 +10,7 @@ Porcula-NG is a Rust server application for indexing, searching and loading e-bo
 (FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
 **Search inside books, not just their catalogue metadata.** Unlike a
-metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula builds its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself. 
+metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula can build its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself. 
 
 Porcula-NG is also an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
 
