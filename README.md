@@ -42,10 +42,58 @@ See [TODO.md](TODO.md) for planned improvements.
 - A Rust toolchain supporting edition 2024 to build from source.
 - A 64-bit OS is required for large libraries. Other Rust-supported platforms
   may work, but are not covered by the current Linux CI.
-- Disk space for the index: roughly one sixth of the source collection, though
-  this varies considerably with index settings.
+- Disk space for the index varies considerably with the collection and enabled
+  fields; allow additional space for temporary indexing files.
 - For large collections, indexing benefits from at least four CPU cores, 16 GB
   of RAM and an SSD. Serving searches requires fewer resources.
+
+## Resource limits
+
+The measurements below used the EPUB archive from
+[Better Gutenberg](http://bettergutenberg.org): 6,728 books in a 1.78 GiB ZIP.
+Tests ran a local development worktree in a Linux ARM64 Podman VM with four
+CPUs available to the container, cgroup v2 and container swap disabled.
+Annotations and covers were enabled. These results are not universal minimums:
+book sizes, covers, concurrency, indexing settings, filesystem cache and other
+host workloads can significantly change memory use.
+
+**The tested performance changes and tuning options are not yet included in
+the published `dev` and `main` branches.** The measurements and settings below
+describe that development worktree, not the current published images.
+
+| Index settings | Observed results | Starting point for a similar collection |
+| --- | --- | --- |
+| `body=off`, `xbody=off` | 60 MiB: 3/3 successful runs for both isolated indexing and indexing alongside the server. At 58 MiB, 2/3 combined runs were OOM-killed. | 256 MiB with the reduced budgets below is an **untested estimate**, not a guarantee. A single combined run at 128 MiB succeeded with four concurrent large-page searches. |
+| `body=on`, `xbody=on` | 368 MiB: 3/3 successful runs for both isolated indexing and indexing alongside the server. At 360 MiB, 2/3 isolated runs were OOM-killed. | 2 GiB with one reader is an **untested conservative estimate**, not a guarantee. |
+
+These low-limit tests explicitly used one reader and one indexing worker,
+with reduced indexing, batch, queue, parsing and pipeline budgets:
+
+```text
+PORCULA_INDEX_THREADS=1
+PORCULA_INDEX_READ_THREADS=1
+PORCULA_INDEX_READ_QUEUE=1
+PORCULA_INDEX_MEMORY_MB=16
+PORCULA_INDEX_BATCH_MB=8
+PORCULA_INDEX_QUEUE_MB=1
+PORCULA_INDEX_PARSE_MB=1
+PORCULA_INDEX_PIPELINE_MB=1
+```
+
+These settings are supported by the tested development worktree, not by the
+currently published builds. They are internal budgets, not a hard cap on
+process memory; an oversized book, cover decoding, index merges and other
+allocations can exceed them. Container limits also include file cache. Set a
+memory limit appropriate for the deployed version, monitor OOM kills and peak
+usage, and leave separate headroom for the OS, reverse proxy and other services.
+The low-limit server tests were short and used warm, potentially shared cache;
+the combined tests are not evidence of capacity under sustained heavy traffic.
+
+On this collection, the metadata-only index occupied about 12.2 MiB, while the
+`body+xbody` index occupied about 2.22–2.23 GiB. This is not a general ratio:
+allow for the final index and temporary files, and measure larger collections
+separately. In particular, these EPUB results do not establish requirements
+for large FB2 collections.
 
 ## Build
 
