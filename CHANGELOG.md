@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Added cgroup-aware indexing budgets, configurable reader and indexer
+  concurrency, and estimated byte-based backpressure for parsing and indexing.
+  Indexing uses available CPUs by default and runs at lower priority on Unix.
+- Limited decompressed book sizes and cover decoding allocations, while
+  preserving retry eligibility for archives containing failed books.
+- Reduced EPUB processing allocations and optimized format filtering, random
+  ordering and search counting. Limited search pagination and concurrent
+  expensive requests; overloaded requests receive HTTP 503.
+- Fixed stemming for ordinary terms, phrases and fuzzy searches in the default
+  query parser. Existing indexes with compatible stemmed fields do not need
+  to be rebuilt for this fix.
+- Expanded CLI, indexing, memory-budget and HTTP regression tests.
+
 ## 0.7.5
 
 - Redesigned the web interface and improved search results, navigation, index

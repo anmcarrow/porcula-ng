@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::str;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use tokio::sync::Semaphore;
 
 use crate::cmd::*;
 use crate::fts::{BookMeta, FormatFilter, OrderBy, QueryParams};
@@ -30,6 +31,9 @@ struct ServerState {
     genre_map: GenreMap,
     opds_genres: HashMap<String, String>,
     indexer_process: IndexerProcess,
+    search_limits: SearchLimits,
+    request_slots: Arc<Semaphore>,
+    request_workers: Arc<Semaphore>,
 }
 
 #[derive(Serialize, Default)]
@@ -47,6 +51,38 @@ struct IndexStatus {
 }
 
 pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
+    let limits = || -> Result<_, String> {
+        let max_page_size =
+            index::configured_usize(args.search_max_page_size, "PORCULA_SEARCH_MAX_PAGE_SIZE")?
+                .unwrap_or(1000);
+        let max_window =
+            index::configured_usize(args.search_max_window, "PORCULA_SEARCH_MAX_WINDOW")?
+                .unwrap_or(10_000);
+        let concurrency =
+            index::configured_usize(args.request_concurrency, "PORCULA_REQUEST_CONCURRENCY")?
+                .unwrap_or(4);
+        let queue =
+            index::configured_usize(args.request_queue, "PORCULA_REQUEST_QUEUE")?.unwrap_or(16);
+        let slots = concurrency
+            .checked_add(queue)
+            .filter(|&count| count <= Semaphore::MAX_PERMITS)
+            .ok_or("Invalid request concurrency or queue size")?;
+        if max_page_size < 1000 || max_window < max_page_size || concurrency == 0 {
+            return Err("Invalid search limits or request concurrency".to_string());
+        }
+        Ok((
+            SearchLimits {
+                max_page_size,
+                max_window,
+            },
+            concurrency,
+            slots,
+        ))
+    };
+    let (search_limits, concurrency, slots) = match limits() {
+        Ok(limits) => limits,
+        Err(error) => return ProcessResult::ConfigError(error),
+    };
     let fts = match app.open_book_reader() {
         Ok(x) => x,
         Err(e) => return ProcessResult::IndexError(e),
@@ -88,6 +124,9 @@ pub fn run_server(args: &ServerArgs, app: Application) -> ProcessResult {
         genre_map,
         opds_genres,
         indexer_process: Arc::new(Mutex::new(None)),
+        search_limits,
+        request_slots: Arc::new(Semaphore::new(slots)),
+        request_workers: Arc::new(Semaphore::new(concurrency)),
     });
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -126,12 +165,76 @@ async fn serve_request(
 ) -> axum::response::Response {
     let (parts, _) = request.into_parts();
     let req = Request::new(parts.method, parts.uri, parts.headers);
-    match tokio::task::spawn_blocking(move || dispatch(&req, &state)).await {
+    let expensive = matches!(
+        req.raw_path().split('/').nth(1),
+        Some("search" | "facet" | "opds" | "book" | "cover" | "file_list")
+    );
+    let permits = if expensive {
+        match acquire_request_permits(&state.request_slots, &state.request_workers).await {
+            Some(permits) => Some(permits),
+            None => {
+                let mut response = Response::text("Server busy").with_status_code(503);
+                response
+                    .headers
+                    .push(("retry-after".to_string(), "1".to_string()));
+                return response.into_axum();
+            }
+        }
+    } else {
+        None
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permits = permits;
+        dispatch(&req, &state)
+    })
+    .await
+    {
         Ok(response) => response.into_axum(),
         Err(error) => Response::text(error.to_string())
             .with_status_code(500)
             .into_axum(),
     }
+}
+
+async fn acquire_request_permits(
+    slots: &Arc<Semaphore>,
+    workers: &Arc<Semaphore>,
+) -> Option<(
+    tokio::sync::OwnedSemaphorePermit,
+    tokio::sync::OwnedSemaphorePermit,
+)> {
+    let slot = Arc::clone(slots).try_acquire_owned().ok()?;
+    let worker = Arc::clone(workers).acquire_owned().await.ok()?;
+    Some((slot, worker))
+}
+
+#[test]
+fn expensive_request_queue_is_bounded_and_cancelable() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let slots = Arc::new(Semaphore::new(2));
+        let workers = Arc::new(Semaphore::new(1));
+        let first = acquire_request_permits(&slots, &workers).await.unwrap();
+        let queued_slots = Arc::clone(&slots);
+        let queued_workers = Arc::clone(&workers);
+        let queued =
+            tokio::spawn(
+                async move { acquire_request_permits(&queued_slots, &queued_workers).await },
+            );
+        for _ in 0..10_000 {
+            if slots.available_permits() == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(slots.available_permits(), 0);
+        assert!(acquire_request_permits(&slots, &workers).await.is_none());
+        queued.abort();
+        let _ = queued.await;
+        assert_eq!(slots.available_permits(), 1);
+        drop(first);
+        assert!(acquire_request_permits(&slots, &workers).await.is_some());
+    });
 }
 
 fn static_override(filename: &str) -> Option<Vec<u8>> {
@@ -263,8 +366,8 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
     let genres = &state.genre_map;
     match (req.method.as_str(), parts.as_slice()) {
         ("GET", ["about"]) => Response::json(&APP_INFO),
-        ("GET", ["indexupdate", "info"]) => handler_index_info(req, app, fts),
-        ("GET", ["search"]) => handler_search(req, fts),
+        ("GET", ["indexupdate", "info"]) => handler_index_info(req, app, fts, state.search_limits),
+        ("GET", ["search"]) => handler_search(req, fts, state.search_limits),
         ("GET", ["facet"]) => handler_facet(req, fts),
         ("GET", ["genre", "translation"]) => Response::json(&genres.translation),
         ("GET", ["cover", zip, file]) => handler_cover(fts, &decode_part(zip), &decode_part(file)),
@@ -292,6 +395,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                 page,
                 &state.opds_genres,
                 fts,
+                state.search_limits,
             ),
             Err(_) => Response::empty_404(),
         },
@@ -335,6 +439,7 @@ fn dispatch(request: &Request, state: &ServerState) -> Response {
                     page,
                     &state.opds_genres,
                     fts,
+                    state.search_limits,
                 ),
                 Err(_) => Response::empty_404(),
             }
@@ -381,12 +486,18 @@ fn split_request_url(req: &Request) -> (String, String) {
     (root_url(req), req.raw_url().to_owned())
 }
 
-fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Response {
+fn handler_index_info(
+    _req: &Request,
+    app: &Application,
+    fts: &BookReader,
+    search_limits: SearchLimits,
+) -> Response {
     match &fts.count_all() {
         Ok(count) => {
             let info = IndexInfo {
                 count: *count,
                 settings: app.index_settings.clone(),
+                search_limits,
             };
             Response::json(&info).with_no_cache()
         }
@@ -394,22 +505,35 @@ fn handler_index_info(_req: &Request, app: &Application, fts: &BookReader) -> Re
     }
 }
 
-fn handler_search(req: &Request, fts: &BookReader) -> Response {
+fn handler_search(req: &Request, fts: &BookReader, limits: SearchLimits) -> Response {
     match req.get_param("query") {
         Some(query) => {
             let formats = match FormatFilter::parse(&req.get_param("formats").unwrap_or_default()) {
                 Ok(formats) => formats,
                 Err(error) => return Response::text(error).with_status_code(400),
             };
-            let limit: usize = req
-                .get_param("page_size")
-                .unwrap_or_default()
-                .parse()
-                .unwrap_or(DEFAULT_QUERY_LIMIT);
-            let page: usize = req
-                .get_param("page")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_default();
+            let parse_parameter = |name: &str, default| match req.get_param(name) {
+                Some(value) if !value.is_empty() => value.parse::<usize>().ok(),
+                _ => Some(default),
+            };
+            let Some(limit) = parse_parameter("page_size", DEFAULT_QUERY_LIMIT) else {
+                return Response::text("Invalid search page size").with_status_code(400);
+            };
+            let Some(page) = parse_parameter("page", 0) else {
+                return Response::text("Invalid search page").with_status_code(400);
+            };
+            if limit > limits.max_page_size {
+                return Response::text("Search page size limit exceeded").with_status_code(400);
+            }
+            let Some(offset) = page.checked_mul(limit) else {
+                return Response::text("Search result window overflows").with_status_code(400);
+            };
+            if offset
+                .checked_add(limit)
+                .is_none_or(|end| end > limits.max_window)
+            {
+                return Response::text("Search result window limit exceeded").with_status_code(400);
+            }
             match fts.search_as_json_filtered(
                 &QueryParams {
                     query: &query,
@@ -420,7 +544,7 @@ fn handler_search(req: &Request, fts: &BookReader) -> Response {
                         .and_then(|s| OrderBy::from_str(&s).ok())
                         .unwrap_or_default(),
                     limit,
-                    offset: page * limit,
+                    offset,
                     std_parser: req.get_param("std_parser").unwrap_or_default() == "1",
                 },
                 formats,
@@ -475,7 +599,8 @@ fn handler_render(
     let ext = file_extension(filename);
     match app.book_formats.get(&ext.as_ref()) {
         Some(book_format) => {
-            let raw = match read_zipped_file(&app.books_path, zipfile, filename) {
+            let raw = match read_zipped_file(&app.books_path, zipfile, filename, app.max_book_size)
+            {
                 Ok(content) => content,
                 Err(response) => return response,
             };
@@ -524,10 +649,11 @@ fn handler_render(
 fn handler_file(_req: &Request, app: &Application, zipfile: &str, filename: &str) -> Response {
     match app.book_formats.get(&file_extension(filename).as_ref()) {
         Some(book_format) => {
-            let content = match read_zipped_file(&app.books_path, zipfile, filename) {
-                Ok(content) => content,
-                Err(response) => return response,
-            };
+            let content =
+                match read_zipped_file(&app.books_path, zipfile, filename, app.max_book_size) {
+                    Ok(content) => content,
+                    Err(response) => return response,
+                };
             Response::from_data(book_format.content_type(), content)
                 .with_public_cache(CACHE_IMMUTABLE)
         }
@@ -568,27 +694,26 @@ fn handler_opensearch_xml(req: &Request) -> Response {
     Response::from_data("application/opensearchdescription+xml", content)
 }
 
-fn read_zipped_file(books_path: &Path, zipfile: &str, filename: &str) -> Result<Vec<u8>, Response> {
+fn read_zipped_file(
+    books_path: &Path,
+    zipfile: &str,
+    filename: &str,
+    max_book_size: u64,
+) -> Result<Vec<u8>, Response> {
     let zip_path = books_path.join(zipfile);
     let reader = std::fs::File::open(zip_path).map_err(|_| Response::empty_404())?;
     let buffered = std::io::BufReader::new(reader);
     let mut zip = zip::ZipArchive::new(buffered).map_err(|_| Response::empty_404())?;
-    let mut file = zip.by_name(filename).map_err(|_| Response::empty_404())?;
-    let is_epub = file_extension(filename) == ".epub";
-    if is_epub && file.size() > crate::epub_parser::MAX_EPUB_SIZE {
-        return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
+    let file = zip.by_name(filename).map_err(|_| Response::empty_404())?;
+    if file.size() > max_book_size {
+        return Err(Response::text("Book file size limit exceeded").with_status_code(413));
     }
     let mut content = vec![];
-    if is_epub {
-        file.take(crate::epub_parser::MAX_EPUB_SIZE + 1)
-            .read_to_end(&mut content)
-            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
-        if content.len() as u64 > crate::epub_parser::MAX_EPUB_SIZE {
-            return Err(Response::text("EPUB file size limit exceeded").with_status_code(413));
-        }
-    } else {
-        file.read_to_end(&mut content)
-            .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+    file.take(max_book_size + 1)
+        .read_to_end(&mut content)
+        .map_err(|_| Response::text("Unable to read book").with_status_code(500))?;
+    if content.len() as u64 > max_book_size {
+        return Err(Response::text("Book file size limit exceeded").with_status_code(413));
     }
     Ok(content)
 }
@@ -786,7 +911,15 @@ fn opds_search_books(
     page: usize,
     translation: &HashMap<String, String>,
     fts: &BookReader,
+    limits: SearchLimits,
 ) -> Response {
+    let Some(offset) = page.checked_mul(OPDS_PAGE_ENTRIES).filter(|&offset| {
+        offset
+            .checked_add(OPDS_PAGE_ENTRIES)
+            .is_some_and(|end| end <= limits.max_window)
+    }) else {
+        return Response::text("Search result window limit exceeded").with_status_code(400);
+    };
     let (root_url, req_path) = split_request_url(req);
     let base_path = req.raw_path().rsplit_once('/').map(|(base, _)| base);
     let query_suffix = req.raw_url().find('?').map_or("", |n| &req.raw_url()[n..]);
@@ -796,16 +929,13 @@ fn opds_search_books(
         query,
         orderby: OrderBy::from_str(orderby).unwrap_or_default(),
         limit: OPDS_PAGE_ENTRIES,
-        offset: page * OPDS_PAGE_ENTRIES,
+        offset,
         ..QueryParams::default()
     };
     match fts.search_as_meta(&params) {
         Ok(data) => {
-            let next_url = if data.len() < OPDS_PAGE_ENTRIES {
-                None
-            } else {
-                page.checked_add(1).and_then(page_url)
-            };
+            let next_url =
+                opds_next_page(page, offset, data.len(), limits.max_window).and_then(page_url);
             let mut e = Vec::new();
             for i in data {
                 e.push(opds_book_entry(i, &root_url, translation));
@@ -822,6 +952,26 @@ fn opds_search_books(
         }
         Err(e) => Response::text(e.to_string()).with_status_code(500),
     }
+}
+
+fn opds_next_page(page: usize, offset: usize, count: usize, window: usize) -> Option<usize> {
+    if count < OPDS_PAGE_ENTRIES
+        || offset
+            .checked_add(OPDS_PAGE_ENTRIES * 2)
+            .is_none_or(|end| end > window)
+    {
+        None
+    } else {
+        page.checked_add(1)
+    }
+}
+
+#[test]
+fn opds_next_page_stays_within_incomplete_window() {
+    assert_eq!(opds_next_page(48, 960, 20, 1001), Some(49));
+    assert_eq!(opds_next_page(49, 980, 20, 1001), None);
+    assert_eq!(opds_next_page(48, 960, 19, 1001), None);
+    assert_eq!(opds_next_page(0, usize::MAX - 10, 20, usize::MAX), None);
 }
 
 fn opds_book_entry(book: BookMeta, root_url: &str, translation: &HashMap<String, String>) -> Entry {
@@ -998,6 +1148,8 @@ fn index_start(req: &Request, app: &Application, indexer_process: &IndexerProces
         .arg(index_path)
         .arg("--books-dir")
         .arg(&app.books_path)
+        .arg("--max-book-size")
+        .arg((app.max_book_size / (1024 * 1024)).to_string())
         .arg("index")
         .env("PORCULA_INDEX_EVENTS", "1")
         .stdout(stdout)

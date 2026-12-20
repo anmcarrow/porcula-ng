@@ -9,8 +9,8 @@
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
 (FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
-**Search inside books, not just their catalogue metadata.** Unlike a
-metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula can build its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself. 
+- **Search inside books, not just their catalogue metadata.** Unlike a metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula can build its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself.
+- **Minimal footprints, maximum performance.** Porcula can live on less than 10MB RAM while not indexing or a big search queues, and trying to untilize all of the CPU cores inside the provided limits on indexing stage. The overal memory limits for service can be set by user.
 
 Porcula-NG is also an updated fork of seemingly-abandoned [porcula-rs](https://github.com/porcula/porcula-rs).
 
@@ -57,9 +57,9 @@ Annotations and covers were enabled. These results are not universal minimums:
 book sizes, covers, concurrency, indexing settings, filesystem cache and other
 host workloads can significantly change memory use.
 
-**The tested performance changes and tuning options are not yet included in
-the published `dev` and `main` branches.** The measurements and settings below
-describe that development worktree, not the current published images.
+The measurements and settings below describe the development version with the
+resource controls described here. They do not apply to older published builds,
+including the current `main` branch.
 
 | Index settings | Observed results | Starting point for a similar collection |
 | --- | --- | --- |
@@ -80,8 +80,8 @@ PORCULA_INDEX_PARSE_MB=1
 PORCULA_INDEX_PIPELINE_MB=1
 ```
 
-These settings are supported by the tested development worktree, not by the
-currently published builds. They are internal budgets, not a hard cap on
+These settings are supported by the tested development version, not necessarily
+by older published builds. They are internal budgets, not a hard cap on
 process memory; an oversized book, cover decoding, index merges and other
 allocations can exceed them. Container limits also include file cache. Set a
 memory limit appropriate for the deployed version, monitor OOM kills and peak
@@ -120,6 +120,42 @@ declared language are included even when a language filter is set.
 Indexing a large collection can take hours. The index is stored in `./index`
 unless `--index-dir` is specified.
 
+By default, indexing uses the available CPUs, subject to Tantivy's minimum
+memory budget per worker. On Unix, the indexer runs at nice priority 10 or
+lower; an already lower priority is preserved. Use `--index-threads` to set the
+number of indexing workers explicitly. `--memory-size` sets the Tantivy budget,
+not a limit on the indexer's total memory use. On Linux, automatic budgets also
+consider cgroup memory limits and current usage. Separate MiB budgets control
+the parsed-book queue (`--queue-memory-size`), concurrent parsing
+(`--parse-memory-size`) and documents awaiting or undergoing Tantivy indexing
+(`--pipeline-memory-size`). Parsing and pipeline budgets use estimates, and
+an oversized book may occupy a stage alone. Reader buffers, Tantivy's segment
+memory and merges, and other allocations are not fully bounded by these budgets.
+The parsing budget defaults to the read queue budget; the pipeline budget
+defaults to one quarter of the Tantivy budget, between 4 and 128 MiB.
+Automatic budgets cannot prevent an out-of-memory kill. Large books and
+multiple read or indexing workers can exceed a container's limit; increase the
+limit or reduce worker counts and batch size when operating with little memory.
+
+The indexer also accepts `PORCULA_INDEX_MEMORY_MB`, `PORCULA_INDEX_QUEUE_MB`,
+`PORCULA_INDEX_PARSE_MB`, `PORCULA_INDEX_PIPELINE_MB`, `PORCULA_INDEX_BATCH_MB`,
+`PORCULA_INDEX_THREADS`, `PORCULA_INDEX_READ_THREADS` and
+`PORCULA_INDEX_READ_QUEUE`. Explicit CLI options take precedence. These
+environment variables are inherited by the indexer started from the web
+interface.
+
+Books are limited to 256 MiB after decompression by default. Set
+`--max-book-size=MB` or `PORCULA_MAX_BOOK_SIZE_MB` to change this limit for
+indexing, downloads and the reader. A failed book keeps its archive eligible
+for a later incremental retry.
+
+Cover decoding defaults to 32 million pixels, at most 16,384 pixels per side,
+and a 128 MiB decoder allocation budget. Use `index --cover-max-pixels` /
+`PORCULA_COVER_MAX_PIXELS` and `index --cover-max-alloc` /
+`PORCULA_COVER_MAX_ALLOC_MB` to adjust the pixel and allocation limits. A
+cover that exceeds a limit is omitted without discarding the book. These
+limits do not bound all parsing or process memory.
+
 Examples:
 
 ```sh
@@ -137,16 +173,18 @@ porcula --books-dir /path/to/books index --lang=ru,en
 ```
 
 Indexing can be interrupted with Ctrl+C and resumed with `porcula index`.
-The same command adds new archives using the saved index settings. To change
-index settings, use `porcula index full` with the new options. **A full
+The same command adds new archives using the saved index settings. After an
+interruption within an archive containing books in subdirectories, however,
+incremental indexing can add duplicate entries. Back up the index and use a
+full reindex to avoid this until the issue is fixed. To change index settings,
+use `porcula index full` with the new options. **A full
 reindex clears the selected index**; check the index path before running it.
 Existing indexes retain their saved language filters. For example, use
 `porcula index full --lang=any` to rebuild an existing index for all languages.
 
 EPUB 2 and 3 books with UTF-8 XML/XHTML and an XHTML reading order are
 supported. Encrypted EPUBs (including those with `META-INF/encryption.xml`),
-other spine formats and malformed files are not supported. EPUB files are
-limited to 128 MiB, individual uncompressed resources to 32 MiB, and total
+other spine formats and malformed files are not supported. Individual uncompressed EPUB resources are limited to 32 MiB, and total
 resources read per book to 128 MiB. The browser reader removes scripts,
 styles, external resources and links; local raster images are displayed.
 Original EPUB files remain available for download.
@@ -192,6 +230,24 @@ The OPDS implementation includes compatibility checks for OPDS 1.2; this is
 not a claim of complete compatibility with every OPDS client or version.
 Indexed cover images and thumbnails are available in OPDS clients, including
 KOReader. Covers are unavailable when indexing was performed with `--cover=off`.
+
+The server limits search pages to 1,000 results and the accessible result
+window to 10,000 by default. `/search` reports the full match count, but
+rejects requests outside these limits with HTTP 400; the UI and OPDS navigation
+stop at the window. Four expensive requests may run concurrently and 16 more
+may wait; excess requests receive HTTP 503 with `Retry-After: 1`. This applies
+to search, facets, OPDS, books, covers and file listing.
+
+| Server option | Environment variable | Default |
+|---|---|---:|
+| `--search-max-page-size` | `PORCULA_SEARCH_MAX_PAGE_SIZE` | 1,000 |
+| `--search-max-window` | `PORCULA_SEARCH_MAX_WINDOW` | 10,000 |
+| `--request-concurrency` | `PORCULA_REQUEST_CONCURRENCY` | 4 |
+| `--request-queue` | `PORCULA_REQUEST_QUEUE` | 16 |
+
+Pass these options after `porcula server`; explicit options override environment
+variables. The page-size limit must be at least 1,000, the window at least as
+large as the page-size limit, and concurrency at least one.
 
 For all options:
 
@@ -310,9 +366,18 @@ for release notes.
 
 Porcula is licensed under [Apache License 2.0](LICENSE). The name refers to the
 [pygmy hog](https://en.wikipedia.org/wiki/Pygmy_hog): a clumsy tiny entity that
-can make a lot of grunting on your book-filled HDDs.
+can make a lot of grunting in the tall grass of your book-filled HDDs.
 
 ## Changelog
+
+### Unreleased
+
+- Made indexing concurrency and memory budgets configurable and cgroup-aware;
+  added backpressure, book-size limits and bounded cover decoding.
+- Optimized EPUB processing and search, and limited request concurrency and
+  pagination to reduce memory usage under load.
+- Fixed stemming in the default search parser for ordinary terms, phrases and
+  fuzzy searches; expanded indexing and HTTP regression tests.
 
 ### 0.7.5
 

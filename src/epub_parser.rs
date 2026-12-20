@@ -2,13 +2,13 @@ use crate::types::{Book, BookFormat, ParserError, ParserResult, Person, RenderRe
 use base64::{Engine, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 use roxmltree::{Document, Node, ParsingOptions};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 pub struct EpubBookFormat;
 
-pub const MAX_EPUB_SIZE: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_RESOURCE: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL: u64 = 128 * 1024 * 1024;
@@ -35,37 +35,41 @@ fn xml(source: &str) -> Result<Document<'_>, ParserError> {
     .map_err(error)
 }
 
-fn normalize_entities(source: &str) -> String {
-    let mut result = String::with_capacity(source.len());
-    let mut rest = source;
-    while let Some(start) = rest.find('&') {
-        result.push_str(&rest[..start]);
-        rest = &rest[start..];
+fn normalize_entities(source: &str) -> Cow<'_, str> {
+    let mut result: Option<String> = None;
+    let mut scan = 0;
+    let mut copied = 0;
+    while let Some(relative) = source[scan..].find('&') {
+        let start = scan + relative;
+        let rest = &source[start..];
         let Some(end) = rest.as_bytes().iter().take(65).position(|b| *b == b';') else {
-            result.push('&');
-            rest = &rest[1..];
+            scan = start + 1;
             continue;
         };
         let entity = &rest[..=end];
-        if matches!(entity, "&amp;" | "&lt;" | "&gt;" | "&quot;" | "&apos;")
-            || entity.starts_with("&#")
+        if !matches!(entity, "&amp;" | "&lt;" | "&gt;" | "&quot;" | "&apos;")
+            && !entity.starts_with("&#")
         {
-            result.push_str(entity);
-        } else {
             let decoded = html_escape::decode_html_entities(entity);
-            if decoded == entity {
-                result.push_str(entity);
-            } else {
+            if decoded != entity {
+                let output = result.get_or_insert_with(|| String::with_capacity(source.len()));
+                output.push_str(&source[copied..start]);
                 for ch in decoded.chars() {
                     use std::fmt::Write;
-                    let _ = write!(result, "&#x{:X};", ch as u32);
+                    let _ = write!(output, "&#x{:X};", ch as u32);
                 }
+                copied = start + end + 1;
             }
         }
-        rest = &rest[end + 1..];
+        scan = start + end + 1;
     }
-    result.push_str(rest);
-    result
+    match result {
+        Some(mut output) => {
+            output.push_str(&source[copied..]);
+            Cow::Owned(output)
+        }
+        None => Cow::Borrowed(source),
+    }
 }
 
 fn read_resource(
@@ -172,7 +176,8 @@ fn package(
     if zip.by_name("META-INF/encryption.xml").is_ok() {
         return Err(error("encrypted EPUB is not supported"));
     }
-    let container = normalize_entities(&text_resource(zip, "META-INF/container.xml", remaining)?);
+    let container_source = text_resource(zip, "META-INF/container.xml", remaining)?;
+    let container = normalize_entities(&container_source);
     let container = xml(&container)?;
     let rootfile = container
         .descendants()
@@ -180,7 +185,8 @@ fn package(
         .and_then(|n| n.attribute("full-path"))
         .ok_or_else(|| error("EPUB package path missing"))?;
     let package_path = resolve_path("", rootfile)?;
-    let source = normalize_entities(&text_resource(zip, &package_path, remaining)?);
+    let raw_source = text_resource(zip, &package_path, remaining)?;
+    let source = normalize_entities(&raw_source);
     let doc = xml(&source)?;
     let metadata = doc
         .descendants()
@@ -307,12 +313,31 @@ fn escaped(text: &str) -> String {
     quick_xml::escape::escape(text).into_owned()
 }
 
+enum ChapterOutput {
+    Html(String),
+    Text(String),
+}
+
+impl ChapterOutput {
+    fn html(&mut self, text: &str) {
+        if let Self::Html(output) = self {
+            output.push_str(text);
+        }
+    }
+
+    fn separator(&mut self) {
+        if let Self::Text(output) = self {
+            output.push(' ');
+        }
+    }
+}
+
 fn render_node(
     node: Node<'_, '_>,
     zip: &mut EpubZip<'_>,
     chapter: &str,
     remaining: &mut u64,
-    output: &mut (String, String),
+    output: &mut ChapterOutput,
     depth: usize,
     include_images: bool,
 ) -> Result<(), ParserError> {
@@ -321,8 +346,10 @@ fn render_node(
     }
     if node.is_text() {
         let text = node.text().unwrap_or_default();
-        output.0.push_str(&escaped(text));
-        output.1.push_str(text);
+        match output {
+            ChapterOutput::Html(html) => html.push_str(&escaped(text)),
+            ChapterOutput::Text(plain) => plain.push_str(text),
+        }
         return Ok(());
     }
     if !node.is_element() {
@@ -349,7 +376,7 @@ fn render_node(
                 _ => None,
             };
             if let Some(mime) = mime {
-                output.0.push_str(&format!(
+                output.html(&format!(
                     "<img src=\"data:{mime};base64,{}\" alt=\"\">",
                     STANDARD.encode(data)
                 ));
@@ -362,22 +389,24 @@ fn render_node(
         | "ul" | "ol" | "li" | "table" | "tr" | "th" | "td" | "h1" | "h2" | "h3" | "h4" | "h5"
         | "h6" | "pre" | "code" => Some(tag),
         "br" => {
-            output.0.push_str("<br>");
-            output.1.push(' ');
+            output.html("<br>");
+            output.separator();
             return Ok(());
         }
         "hr" => {
-            output.0.push_str("<hr>");
-            output.1.push(' ');
+            output.html("<hr>");
+            output.separator();
             return Ok(());
         }
         _ => None,
     };
-    if let Some(tag) = tag {
+    if let Some(tag) = tag
+        && let ChapterOutput::Html(html) = output
+    {
         if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
-            output.0.push_str(&format!("<{tag} class=\"title\">"));
+            html.push_str(&format!("<{tag} class=\"title\">"));
         } else {
-            output.0.push_str(&format!("<{tag}>"));
+            html.push_str(&format!("<{tag}>"));
         }
     }
     for child in node.children() {
@@ -392,12 +421,14 @@ fn render_node(
         )?;
     }
     if let Some(tag) = tag {
-        output.0.push_str(&format!("</{tag}>"));
+        if let ChapterOutput::Html(html) = output {
+            html.push_str(&format!("</{tag}>"));
+        }
         if matches!(
             tag,
             "p" | "div" | "section" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
         ) {
-            output.1.push(' ');
+            output.separator();
         }
     }
     Ok(())
@@ -412,10 +443,15 @@ fn chapters(
     names: &[String],
     remaining: &mut u64,
     include_images: bool,
-) -> Result<(String, String), ParserError> {
-    let mut output = (String::new(), String::new());
+) -> Result<String, ParserError> {
+    let mut output = if include_images {
+        ChapterOutput::Html(String::new())
+    } else {
+        ChapterOutput::Text(String::new())
+    };
     for name in names {
-        let source = normalize_entities(&text_resource(zip, name, remaining)?);
+        let raw_source = text_resource(zip, name, remaining)?;
+        let source = normalize_entities(&raw_source);
         let doc = xml(&source)?;
         let body = doc
             .descendants()
@@ -423,7 +459,9 @@ fn chapters(
             .ok_or_else(|| error("EPUB chapter body missing"))?;
         render_node(body, zip, name, remaining, &mut output, 0, include_images)?;
     }
-    Ok(output)
+    Ok(match output {
+        ChapterOutput::Html(output) | ChapterOutput::Text(output) => output,
+    })
 }
 
 impl BookFormat for EpubBookFormat {
@@ -446,7 +484,7 @@ impl BookFormat for EpubBookFormat {
         let mut remaining = MAX_TOTAL;
         let mut package = package(&mut zip, &mut remaining, with_annotation, with_cover)?;
         if with_body {
-            let (_, plain) = chapters(&mut zip, &package.chapters, &mut remaining, false)?;
+            let plain = chapters(&mut zip, &package.chapters, &mut remaining, false)?;
             package.book.length = plain.len() as u64;
             package.book.body = Some(plain);
         }
@@ -457,7 +495,7 @@ impl BookFormat for EpubBookFormat {
         let mut zip = open(raw).map_err(|e| e.to_string())?;
         let mut remaining = MAX_TOTAL;
         let package = package(&mut zip, &mut remaining, false, false).map_err(|e| e.to_string())?;
-        let (content, _) = chapters(&mut zip, &package.chapters, &mut remaining, true)
+        let content = chapters(&mut zip, &package.chapters, &mut remaining, true)
             .map_err(|e| e.to_string())?;
         let title = escaped(&package.book.title[0]);
         Ok((
@@ -485,6 +523,16 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_only_non_xml_entities() {
+        let unchanged = "plain &amp; text &#42; &unknown;";
+        assert!(matches!(normalize_entities(unchanged), Cow::Borrowed(_)));
+        assert_eq!(
+            normalize_entities("A&nbsp;B &amp; C &copy;"),
+            "A&#xA0;B &amp; C &#xA9;"
+        );
+    }
+
+    #[test]
     fn parses_and_safely_renders_epub_in_spine_order() {
         let mut image = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(1, 1)
@@ -506,6 +554,7 @@ mod tests {
         assert_eq!(book.annotation.as_deref(), Some("A story"));
         assert_eq!(book.cover_image.as_deref(), Some(image.as_slice()));
         let body = book.body.unwrap();
+        assert_eq!(body, "second First one & two\u{a0}three safe ");
         assert!(body.find("second").unwrap() < body.find("one & two").unwrap());
         assert!(body.contains("two\u{a0}three"));
         assert!(!body.contains("alert"));
