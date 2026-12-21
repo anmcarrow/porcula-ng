@@ -26,7 +26,6 @@ nav a:hover, nav a[aria-current="page"] { text-decoration: underline; }
 .nav-github { border: 1px solid #b5c8d7; border-radius: 6px; padding: 10px 14px; background: linear-gradient(to bottom, #fff, #dce8f1); }
 .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; padding-block: 92px 84px; }
 .eyebrow { color: #526a7c; font-size: .68rem; font-weight: 800; letter-spacing: .15em; line-height: 1.5; }
-.status-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #39799f; }
 h1, h2, h3, p { margin-top: 0; }
 h1, h2 { color: #20394f; font-weight: 700; letter-spacing: -.035em; line-height: 1.1; }
 h1 { font-size: clamp(3.2rem, 6vw, 5.7rem); margin-block: 25px; }

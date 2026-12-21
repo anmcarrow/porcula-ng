@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 BASE = "https://pages.invalid/porcula-ng/"
+PUBLIC_BASE = "https://anmcarrow.github.io/porcula-ng/"
 
 
 class Page(HTMLParser):
@@ -15,6 +16,7 @@ class Page(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.ids = set()
         self.links = []
+        self.canonicals = []
         self.errors = []
 
     def handle_starttag(self, tag, attrs):
@@ -25,6 +27,9 @@ class Page(HTMLParser):
             self.ids.add(attrs["id"])
         if tag == "img" and "alt" not in attrs:
             self.errors.append("image is missing alt text")
+        if tag == "link" and "canonical" in attrs.get("rel", "").lower().split():
+            self.canonicals.append(attrs.get("href", ""))
+            return
         for attribute in ("href", "src"):
             if attribute in attrs:
                 self.links.append((tag, attribute, attrs[attribute]))
@@ -43,8 +48,12 @@ def check(root):
     for path, page in pages.items():
         relative = path.relative_to(root)
         page_url = urljoin(BASE, relative.as_posix())
+        public_url = urljoin(PUBLIC_BASE, relative.as_posix())
         if relative.name == "index.html":
             page_url = urljoin(page_url, "./")
+            public_url = urljoin(public_url, "./")
+        if page.canonicals != [public_url]:
+            errors.append(f"{relative}: canonical must be {public_url!r}")
         for tag, attribute, link in page.links:
             url = urlsplit(urljoin(page_url, link))
             if url.netloc != "pages.invalid":

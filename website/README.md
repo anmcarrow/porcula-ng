@@ -3,7 +3,10 @@
 The site is static and uses only the files listed in `scripts/build-website.py`.
 The project README on `main` is the authoritative reference for installation,
 configuration and version-specific behaviour. Keep the introductory guide in
-sync with it; the `dev` image is not a stable release.
+sync with it; the `dev` image is not a stable release. When adding a page,
+include it in the build allowlist and `sitemap.xml`, and give it its own
+canonical URL and social metadata. Canonical and social URLs use the public
+GitHub Pages address, even during local preview.
 
 To preview the site locally at the same path used by GitHub Pages:
 
