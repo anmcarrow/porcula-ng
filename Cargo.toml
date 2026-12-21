@@ -1,7 +1,7 @@
 [package]
 name = "porcula"
 description = "FB2 library"
-version = "0.7.5"
+version = "0.7.6"
 authors = ["alexey.s.v.br@gmail.com"]
 homepage = "https://github.com/porcula/porcula-rs"
 edition = "2024"

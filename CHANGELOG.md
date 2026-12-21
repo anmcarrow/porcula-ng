@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.6
 
 - Added cgroup-aware indexing budgets, configurable reader and indexer
   concurrency, and estimated byte-based backpressure for parsing and indexing.
@@ -13,7 +13,22 @@
 - Fixed stemming for ordinary terms, phrases and fuzzy searches in the default
   query parser. Existing indexes with compatible stemmed fields do not need
   to be rebuilt for this fix.
+- Added the project website and a stable `linux/amd64` GHCR image built from
+  `main`, separate from the development image.
+- Documented resource-limit measurements and operational guidance.
 - Expanded CLI, indexing, memory-budget and HTTP regression tests.
+
+### Upgrade notes
+
+- Books larger than 256 MiB uncompressed are rejected by default for indexing,
+  downloads and reading; configure `--max-book-size` or
+  `PORCULA_MAX_BOOK_SIZE_MB` if needed. Cover decoding limits are configurable.
+- Search pagination and concurrent expensive requests are now limited by
+  default. Requests outside the search limits return HTTP 400; excess requests
+  return HTTP 503. See the README for limits and configuration.
+- Known issue: resuming an interrupted archive containing books in subdirectories
+  can add duplicate entries. Back up the index before a full reindex; a full
+  reindex clears the selected index.
 
 ## 0.7.5
 

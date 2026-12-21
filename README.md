@@ -63,9 +63,8 @@ Annotations and covers were enabled. These results are not universal minimums:
 book sizes, covers, concurrency, indexing settings, filesystem cache and other
 host workloads can significantly change memory use.
 
-The measurements and settings below describe the development version with the
-resource controls described here. They do not apply to older published builds,
-including the current `main` branch.
+The measurements and settings below describe the development version tested
+before 0.7.6. Older stable releases lack these resource controls.
 
 | Index settings | Observed results | Starting point for a similar collection |
 | --- | --- | --- |
@@ -86,10 +85,10 @@ PORCULA_INDEX_PARSE_MB=1
 PORCULA_INDEX_PIPELINE_MB=1
 ```
 
-These settings are supported by the tested development version, not necessarily
-by older published builds. They are internal budgets, not a hard cap on
-process memory; an oversized book, cover decoding, index merges and other
-allocations can exceed them. Container limits also include file cache. Set a
+These settings are supported by 0.7.6, not necessarily by older builds. They
+are internal budgets, not a hard cap on process memory; an oversized book,
+cover decoding, index merges and other allocations can exceed them. Container
+limits also include file cache. Set a
 memory limit appropriate for the deployed version, monitor OOM kills and peak
 usage, and leave separate headroom for the OS, reverse proxy and other services.
 The low-limit server tests were short and used warm, potentially shared cache;
@@ -352,11 +351,12 @@ reverse proxy in front of it for authentication, authorization and HTTPS.
 Protect all routes, including operational endpoints, not just the web UI.
 Treat imported archives and books as untrusted input.
 
-The dev workflow runs formatting, Rust tests and Clippy before building and
-publishing the container image. A separate RustSec workflow audits the locked
-Rust dependencies on pushes and pull requests to `dev` and `main`, and weekly
-on the default branch. The audit fails for reported vulnerabilities; other
-advisories, including unmaintained dependencies, are reported as warnings.
+The dev and stable workflows run formatting, Rust tests and Clippy before
+building and publishing their container images. A separate RustSec workflow
+audits the locked Rust dependencies on pushes and pull requests to `dev` and
+`main`, and weekly on the default branch. The audit fails for reported
+vulnerabilities; other advisories, including unmaintained dependencies, are
+reported as warnings.
 The RustSec badge shows the workflow status for `main`, not a guarantee that
 the application is secure.
 
@@ -367,7 +367,7 @@ Before `1.0.0`, breaking changes are reflected in the minor version. Release
 versions update `Cargo.lock` and use a `vMAJOR.MINOR.PATCH` Git tag.
 
 Set `PORCULA_DEV_REVISION` to an identifier containing ASCII letters, digits
-and hyphens to build a prerelease, for example `0.7.5-dev.gabc123`. The base
+and hyphens to build a prerelease, for example `0.7.6-dev.gabc123`. The base
 version must not itself contain a prerelease or build suffix. GitHub Actions
 uses the full commit SHA; local Compose defaults to `local`. Without this
 variable, the base version is used.
@@ -384,7 +384,7 @@ can make a lot of grunting in the tall grass of your book-filled HDDs.
 
 ## Changelog
 
-### Unreleased
+### 0.7.6
 
 - Made indexing concurrency and memory budgets configurable and cgroup-aware;
   added backpressure, book-size limits and bounded cover decoding.
@@ -392,6 +392,12 @@ can make a lot of grunting in the tall grass of your book-filled HDDs.
   pagination to reduce memory usage under load.
 - Fixed stemming in the default search parser for ordinary terms, phrases and
   fuzzy searches; expanded indexing and HTTP regression tests.
+- Published the project website and a stable GHCR image built from `main`.
+- **Upgrade:** books over 256 MiB uncompressed are rejected by default, and
+  search pagination and concurrent expensive requests are now limited.
+- **Known issue:** resuming an interrupted archive with books in subdirectories
+  can add duplicate entries. Back up the index before a full reindex, which
+  clears the selected index.
 
 ### 0.7.5
 
