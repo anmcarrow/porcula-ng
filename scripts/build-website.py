@@ -10,6 +10,8 @@ FILES = {
     "website/index.html": "index.html",
     "website/guide/index.html": "guide/index.html",
     "website/assets/site.css": "assets/site.css",
+    "website/assets/social-card.png": "assets/social-card.png",
+    "website/sitemap.xml": "sitemap.xml",
     "static/logo.png": "assets/logo.png",
     "docs/images/screenshot.png": "assets/screenshot.png",
 }
