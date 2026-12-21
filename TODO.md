@@ -9,19 +9,31 @@
 
 ## Performance and memory optimization
 
-- [ ] Skip unsupported ZIP entries before decompression; bound actual
-      decompressed sizes and handle limits, errors and resume markers safely.
-- [ ] Make indexing budgets container-aware, add byte-bounded backpressure,
-      and expose resource settings consistently to CLI, containers and the UI.
-- [ ] Bound search pagination and expensive request concurrency; reduce
+- [x] Skip unsupported ZIP entries before decompression.
+- [x] Bound individual decompressed book sizes and handle errors and resume
+      markers; apply the same book limit to indexing, downloads and reading.
+- [ ] Evaluate limits on archive entry count and total decompression, and
+      further reduce or bound temporary parsing buffers.
+- [x] Apply estimated byte-based backpressure to concurrent parsing and
+      documents awaiting or undergoing Tantivy indexing.
+- [ ] Further reduce peak memory and validate low-memory behavior on more
+      collections; the current estimates are not a hard process limit.
+- [x] Make automatic indexing budgets cgroup-aware and bound the parsed-book
+      queue by bytes; expose settings to the CLI and indexer environment.
+- [x] Bound search pagination and expensive request concurrency, and reduce
       response allocations while preserving UI, API and OPDS compatibility.
-- [ ] Optimize random ordering, format filtering and result counting without
-      changing results or requiring existing indexes to be rebuilt.
-- [ ] Avoid unused EPUB text/HTML output, bound cover decoding and evaluate
-      reuse of ZIP metadata for large archives.
-- [ ] Benchmark indexing, search and reading with representative data,
-      container limits and concurrency; add regression tests and document
-      resource settings and any compatibility or migration requirements.
+- [x] Avoid loading unselected documents when ordering results randomly.
+- [x] Bound the format-filter cache and count search matches in one pass
+      without requiring existing indexes to be rebuilt.
+- [x] Avoid unused EPUB text/HTML output and unnecessary normalization copies.
+- [x] Bound cover decoding.
+- [ ] Evaluate a dedicated format field and reuse of ZIP metadata for large
+      archives, including compatibility with existing indexes.
+- [x] Exercise Linux cgroup v2 limits, multiple readers, concurrent indexing
+      and search, HTTP overload, disconnects, and indexing cancellation.
+- [ ] Test real cgroup v1 and additional representative books and workloads.
+- [ ] Fix duplicate entries when incremental indexing resumes an interrupted
+      archive containing books in subdirectories; add a regression test.
 
 ## Archive source improvements
 

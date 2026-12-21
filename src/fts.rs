@@ -4,7 +4,8 @@ use log::{debug, error};
 use rand::Rng;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use tantivy::collector::{Collector, Count, FacetCollector, SegmentCollector, TopDocs};
 use tantivy::fastfield::FacetReader;
 use tantivy::query::{
@@ -20,11 +21,13 @@ use tantivy::{DocAddress, DocId, Order, Score, Searcher, SegmentReader};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyError};
 
 use crate::letter_replacer::LetterReplacer;
+use crate::memory_budget::{ByteBudget, Reservation};
 use crate::mtime_checker::MtimeChecker;
 use crate::query_tokenizer::{Token, TokenKind, TokenOccur, Tokenizer};
 use crate::sort::LocalString;
 
 const MAX_MATCHES_BEFORE_ORDERING: usize = 10000;
+const MAX_FORMAT_CACHE_ENTRIES: usize = 16_384;
 const SIMPLE_TOKENIZER_NAME: &str = "p_simple";
 const STEMMED_TOKENIZER_NAME: &str = "p_stemmed";
 pub const WHOLE_MARKER: &str = "WHOLE";
@@ -105,9 +108,53 @@ pub type IndexedBooks = HashMap<String, IndexedFiles>; //zipfile->{filenames}
 pub struct BookWriter {
     schema: Schema,
     index: Index,
-    writer: IndexWriter,
+    writer: IndexWriter<BudgetedDocument>,
     fields: Fields,
     use_stemmer: bool,
+    pipeline_budget: Arc<ByteBudget>,
+    canceled: Arc<AtomicBool>,
+}
+
+struct BudgetedDocument {
+    document: TantivyDocument,
+    _reservation: Reservation,
+}
+
+impl Document for BudgetedDocument {
+    type Value<'a> = <TantivyDocument as Document>::Value<'a>;
+    type FieldsValuesIter<'a> = <TantivyDocument as Document>::FieldsValuesIter<'a>;
+
+    fn iter_fields_and_values(&self) -> Self::FieldsValuesIter<'_> {
+        self.document.iter_fields_and_values()
+    }
+
+    fn into_tantivy_document(self) -> TantivyDocument {
+        self.document
+    }
+}
+
+#[test]
+fn document_holds_pipeline_budget_until_dropped() {
+    use std::time::Duration;
+
+    let budget = Arc::new(ByteBudget::new(1));
+    let canceled = Arc::new(AtomicBool::new(false));
+    let doc = BudgetedDocument {
+        document: TantivyDocument::default(),
+        _reservation: budget.reserve(1, &canceled).unwrap(),
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker_budget = Arc::clone(&budget);
+    let worker_canceled = Arc::clone(&canceled);
+    let worker = std::thread::spawn(move || {
+        let reservation = worker_budget.reserve(1, &worker_canceled);
+        sender.send(reservation.is_some()).unwrap();
+    });
+    assert!(receiver.recv_timeout(Duration::from_millis(150)).is_err());
+    assert_eq!(doc.iter_fields_and_values().count(), 0);
+    drop(doc);
+    assert!(receiver.recv_timeout(Duration::from_secs(2)).unwrap());
+    worker.join().unwrap();
 }
 
 pub struct BookReader {
@@ -227,7 +274,9 @@ impl<C: SegmentCollector> SegmentCollector for FormatSegmentCollector<C> {
                     match self.facets.facet_from_ord(ordinal, &mut facet) {
                         Ok(()) => {
                             let matches = self.formats.matches(&facet);
-                            self.cache.insert(ordinal, matches);
+                            if self.cache.len() < MAX_FORMAT_CACHE_ENTRIES {
+                                self.cache.insert(ordinal, matches);
+                            }
                             matches
                         }
                         Err(error) => {
@@ -270,6 +319,20 @@ fn collect_with_formats<C: Collector>(
             },
         ),
         None => searcher.search(query, &collector),
+    }
+}
+
+fn collect_with_optional_count<C: Collector>(
+    searcher: &Searcher,
+    query: &dyn Query,
+    collector: C,
+    formats: Option<FormatFilter>,
+    include_count: bool,
+) -> Result<(C::Fruit, usize)> {
+    if include_count {
+        collect_with_formats(searcher, query, (collector, Count), formats)
+    } else {
+        collect_with_formats(searcher, query, collector, formats).map(|fruit| (fruit, 0))
     }
 }
 
@@ -402,6 +465,8 @@ impl BookWriter {
         stemmer: &str,
         num_threads: Option<usize>,
         memory_size: usize,
+        pipeline_budget: Arc<ByteBudget>,
+        canceled: Arc<AtomicBool>,
     ) -> Result<BookWriter> {
         let (index, schema, fields) = match Index::open_in_dir(&index_dir) {
             Ok(index) => {
@@ -433,6 +498,8 @@ impl BookWriter {
             schema,
             fields,
             use_stemmer: stemmer.to_lowercase() != "off",
+            pipeline_budget,
+            canceled,
         })
     }
 
@@ -447,13 +514,28 @@ impl BookWriter {
         Ok(())
     }
 
-    pub fn mark_zipfile_as_indexed(&self, zipfile: &str, count: u64) -> Result<()> {
+    pub fn mark_zipfile_as_indexed(&self, zipfile: &str, count: u64) -> Result<bool> {
+        let Some(reservation) = self.pipeline_budget.reserve(
+            zipfile.len().saturating_mul(4).saturating_add(4096),
+            &self.canceled,
+        ) else {
+            return Ok(false);
+        };
         let mut doc = TantivyDocument::default();
         let facet = Facet::from_path(vec![WHOLE_MARKER, zipfile]);
         doc.add_facet(self.fields.facet, facet);
         doc.add_u64(self.fields.length, count); //books count
-        self.writer.add_document(doc)?;
-        Ok(())
+        self.writer.add_document(BudgetedDocument {
+            document: doc,
+            _reservation: reservation,
+        })?;
+        Ok(true)
+    }
+
+    pub fn unmark_zipfile_as_indexed(&self, zipfile: &str) {
+        let facet = Facet::from_path(vec![WHOLE_MARKER, zipfile]);
+        self.writer
+            .delete_term(Term::from_facet(self.fields.facet, &facet));
     }
 
     #[allow(clippy::cognitive_complexity)]
@@ -465,7 +547,24 @@ impl BookWriter {
         genre_map: &crate::genre_map::GenreMap,
         body: bool,
         xbody: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        // Allow for duplicated text fields and Tantivy's growing document buffer.
+        let estimated_bytes = book
+            .size_of()
+            .saturating_mul(4)
+            .saturating_add(
+                zipfile
+                    .len()
+                    .saturating_add(filename.len())
+                    .saturating_mul(4),
+            )
+            .saturating_add(64 * 1024);
+        let Some(reservation) = self
+            .pipeline_budget
+            .reserve(estimated_bytes, &self.canceled)
+        else {
+            return Ok(false);
+        };
         let mut doc = TantivyDocument::default();
         doc.add_facet(self.fields.facet, file_facet(zipfile, filename)); //facet field is mandatory
         doc.add_text(self.fields.encoding, &book.encoding);
@@ -589,8 +688,11 @@ impl BookWriter {
         if let Some(raw) = book.cover_image {
             doc.add_text(self.fields.cover_image, base64engine.encode(raw));
         }
-        self.writer.add_document(doc)?;
-        Ok(())
+        self.writer.add_document(BudgetedDocument {
+            document: doc,
+            _reservation: reservation,
+        })?;
+        Ok(true)
     }
 
     pub fn commit(&mut self) -> Result<()> {
@@ -777,7 +879,8 @@ impl BookReader {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<TantivyDocument>> {
-        self.search_as_docs_filtered(query, orderby, limit, offset, None)
+        self.search_as_docs_filtered(query, orderby, limit, offset, None, false)
+            .map(|(docs, _)| docs)
     }
 
     fn search_as_docs_filtered(
@@ -787,20 +890,39 @@ impl BookReader {
         limit: usize,
         offset: usize,
         formats: Option<FormatFilter>,
-    ) -> Result<Vec<TantivyDocument>> {
+        include_count: bool,
+    ) -> Result<(Vec<TantivyDocument>, usize)> {
         self.check_for_commit()?;
         let searcher = self.reader.searcher();
         debug!("query={:?} orderby={}", query, orderby);
         let mut docs = Vec::new();
+        if limit == 0 {
+            let count = if include_count {
+                collect_with_formats(&searcher, query, Count, formats)?
+            } else {
+                0
+            };
+            return Ok((docs, count));
+        }
+        let window = if orderby == OrderBy::Random {
+            0
+        } else {
+            limit.checked_add(offset).ok_or_else(|| {
+                TantivyError::InvalidArgument("Search result window overflows".to_string())
+            })?
+        };
+        let total;
         match orderby {
             OrderBy::Default => {
                 //order by score
-                let top_docs = collect_with_formats(
+                let (top_docs, count) = collect_with_optional_count(
                     &searcher,
                     query,
-                    TopDocs::with_limit(limit + offset).order_by_score(),
+                    TopDocs::with_limit(window).order_by_score(),
                     formats,
+                    include_count,
                 )?;
+                total = count;
                 for (_score, doc_address) in top_docs.iter().skip(offset) {
                     let retrieved_doc = searcher.doc(*doc_address)?;
                     docs.push(retrieved_doc);
@@ -810,17 +932,22 @@ impl BookReader {
                 //dummy sort: get top-N relevant docs, sort by random number and fetch [0..limit)
                 //offset is not applicable
                 let collector = TopDocs::with_limit(MAX_MATCHES_BEFORE_ORDERING).order_by_score();
-                let mut some_docs: Vec<TantivyDocument> =
-                    collect_with_formats(&searcher, query, collector, formats)?
-                        .iter()
-                        .map(|(_score, doc_address)| searcher.doc(*doc_address))
-                        .filter_map(|x| x.ok())
-                        .collect();
+                let (mut some_docs, count) = collect_with_optional_count(
+                    &searcher,
+                    query,
+                    collector,
+                    formats,
+                    include_count,
+                )?;
+                total = count;
                 let mut rnd = rand::rng();
                 some_docs.sort_by_cached_key(|_| rnd.random::<i64>());
-                for doc in some_docs.into_iter().take(limit) {
-                    docs.push(doc);
-                }
+                docs.extend(
+                    some_docs
+                        .into_iter()
+                        .filter_map(|(_, address)| searcher.doc(address).ok())
+                        .take(limit),
+                );
             }
             OrderBy::Title | OrderBy::Author | OrderBy::Translator | OrderBy::Sequence => {
                 //get partially sorted list by pre-calculated hash (stored as u64 fast-field)
@@ -833,9 +960,16 @@ impl BookReader {
                     _ => "sort_title",
                 };
                 let collector =
-                    TopDocs::with_limit(limit + offset).order_by_fast_field(sort_field, Order::Asc);
-                let sorted_docs: Vec<(Option<u64>, DocAddress)> =
-                    collect_with_formats(&searcher, query, collector, formats)?;
+                    TopDocs::with_limit(window).order_by_fast_field(sort_field, Order::Asc);
+                let (sorted_docs, count): (Vec<(Option<u64>, DocAddress)>, usize) =
+                    collect_with_optional_count(
+                        &searcher,
+                        query,
+                        collector,
+                        formats,
+                        include_count,
+                    )?;
+                total = count;
                 docs = sorted_docs
                     .iter()
                     .skip(offset)
@@ -869,7 +1003,7 @@ impl BookReader {
                 }
             }
         }
-        Ok(docs)
+        Ok((docs, total))
     }
 
     pub fn search_as_json(&self, params: &QueryParams) -> Result<String> {
@@ -882,20 +1016,23 @@ impl BookReader {
         formats: Option<FormatFilter>,
     ) -> Result<String> {
         let query = self.parse_query(params)?;
-        let docs = self.search_as_docs_filtered(
+        let (docs, total) = self.search_as_docs_filtered(
             &query,
             params.orderby,
             params.limit,
             params.offset,
             formats,
+            true,
         )?;
-        let matches: Vec<String> = docs.iter().map(|doc| doc.to_json(&self.schema)).collect();
-        let total = collect_with_formats(&self.reader.searcher(), &query, Count, formats)?;
-        Ok(format!(
-            "{{\"total\":{},\"matches\":[{}]}}",
-            total,
-            matches.join(",\n")
-        ))
+        let mut result = format!("{{\"total\":{total},\"matches\":[");
+        for (index, doc) in docs.iter().enumerate() {
+            if index != 0 {
+                result.push_str(",\n");
+            }
+            result.push_str(&doc.to_json(&self.schema));
+        }
+        result.push_str("]}");
+        Ok(result)
     }
 
     pub fn search_as_meta(&self, params: &QueryParams) -> Result<Vec<BookMeta>> {
@@ -1095,6 +1232,16 @@ impl BookReader {
             };
             return Ok(Box::new(TermQuery::new(t, IndexRecordOption::Basic)));
         }
+        if let FieldType::Str(options) = field_type
+            && let Some(indexing) = options.get_indexing_options()
+            && indexing.tokenizer() == STEMMED_TOKENIZER_NAME
+            && matches!(
+                term.kind,
+                TokenKind::Simple | TokenKind::Fuzzy | TokenKind::Phrase
+            )
+        {
+            return self.query_for_analyzed_token(field, term, indexing.tokenizer());
+        }
         match term.kind {
             TokenKind::Simple => {
                 let t = Term::from_field_text(field, &text);
@@ -1130,5 +1277,238 @@ impl BookReader {
                 Ok(Box::new(q))
             }
         }
+    }
+
+    fn query_for_analyzed_token(
+        &self,
+        field: Field,
+        term: &Token,
+        tokenizer_name: &str,
+    ) -> Result<Box<dyn Query>> {
+        let searcher = self.reader.searcher();
+        let mut analyzer = searcher
+            .index()
+            .tokenizers()
+            .get(tokenizer_name)
+            .ok_or_else(|| {
+                TantivyError::SchemaError(format!("Tokenizer not registered: {tokenizer_name}"))
+            })?;
+        let mut stream = analyzer.token_stream(term.text);
+        let mut terms = Vec::new();
+        while stream.advance() {
+            let token = stream.token();
+            terms.push((token.position, Term::from_field_text(field, &token.text)));
+        }
+        if terms.is_empty() {
+            return Ok(Box::new(EmptyQuery));
+        }
+        if matches!(term.kind, TokenKind::Phrase) && terms.len() > 1 {
+            return Ok(Box::new(PhraseQuery::new_with_offset_and_slop(
+                terms,
+                term.dist.unwrap_or_default(),
+            )));
+        }
+        let mut queries: Vec<(Occur, Box<dyn Query>)> = terms
+            .into_iter()
+            .map(|(_, token)| {
+                let query: Box<dyn Query> = if matches!(term.kind, TokenKind::Fuzzy) {
+                    Box::new(FuzzyTermQuery::new(
+                        token,
+                        term.dist.unwrap_or(1) as u8,
+                        true,
+                    ))
+                } else {
+                    Box::new(TermQuery::new(token, IndexRecordOption::WithFreqs))
+                };
+                (Occur::Must, query)
+            })
+            .collect();
+        if queries.len() == 1 {
+            Ok(queries.pop().unwrap().1)
+        } else {
+            Ok(Box::new(BooleanQuery::from(queries)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod stemming_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    struct Fixture {
+        reader: BookReader,
+        dir: TestDir,
+    }
+
+    fn fixture(
+        lang: &str,
+        body: bool,
+        xbody: bool,
+        title: &str,
+        annotation: &str,
+        text: &str,
+    ) -> Fixture {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "porcula-stemming-{}-{unique}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        let dir = TestDir(path);
+        let mut builder = Schema::builder();
+        let fields = Fields::build(&mut builder);
+        let index = Index::create_in_dir(&dir.0, builder.build()).unwrap();
+        index
+            .tokenizers()
+            .register(SIMPLE_TOKENIZER_NAME, get_simple_tokenizer());
+        index
+            .tokenizers()
+            .register(STEMMED_TOKENIZER_NAME, get_stemmed_tokenizer(lang));
+        let mut writer = index.writer_with_num_threads(1, 20_000_000).unwrap();
+        let mut doc = TantivyDocument::default();
+        doc.add_text(fields.title, title);
+        doc.add_text(fields.annotation, annotation);
+        doc.add_text(fields.author, "Test Author");
+        doc.add_facet(fields.facet, Facet::from("/genre/fiction/sf"));
+        if lang != "off" {
+            doc.add_text(fields.xtitle, title);
+            doc.add_text(fields.xannotation, annotation);
+        }
+        if body {
+            doc.add_text(fields.body, text);
+        }
+        if xbody && lang != "off" {
+            doc.add_text(fields.xbody, text);
+        }
+        writer.add_document(doc).unwrap();
+        writer.commit().unwrap();
+        drop(writer);
+        drop(index);
+        let reader = BookReader::new(&dir.0, lang).unwrap();
+        Fixture { reader, dir }
+    }
+
+    fn total(reader: &BookReader, query: &str, stemming: bool, disjunction: bool) -> u64 {
+        let json = reader
+            .search_as_json(&QueryParams {
+                query,
+                stemming,
+                disjunction,
+                ..Default::default()
+            })
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+    }
+
+    #[test]
+    fn russian_stemming_uses_index_analyzer_for_custom_queries() {
+        let f = fixture(
+            "ru",
+            true,
+            true,
+            "История корабля",
+            "Судьба моряка",
+            "Путешествие большого корабля и ёлки",
+        );
+        let meta = std::fs::read(f.dir.0.join("meta.json")).unwrap();
+        for query in [
+            "body:корабля",
+            "body:корабль",
+            "title:корабль",
+            "annotation:моряк",
+            "корабль",
+            "body:елкой",
+            "body:ёлкой",
+        ] {
+            assert_eq!(total(&f.reader, query, true, false), 1, "{query}");
+        }
+        assert_eq!(total(&f.reader, "body:корабля", false, false), 1);
+        assert_eq!(total(&f.reader, "body:корабль", false, false), 0);
+        assert_eq!(std::fs::read(f.dir.0.join("meta.json")).unwrap(), meta);
+    }
+
+    #[test]
+    fn stemmed_phrases_fuzzy_and_regex_keep_query_syntax() {
+        let f = fixture(
+            "ru",
+            true,
+            true,
+            "История корабля",
+            "Судьба моряка",
+            "Путешествие большого корабля и ёлки",
+        );
+        for query in [
+            "body:\"путешествия большого корабля\"",
+            "body:\"путешествия корабля\"~1",
+            "body:корабль~",
+            "body:корабль-ёлка",
+            "body:корабл.*",
+            "body:\"путешеств.* больш.* корабл.*\"",
+            "body:корабль -body:лодка",
+            "facet:/genre/fiction/sf body:корабль",
+        ] {
+            assert_eq!(total(&f.reader, query, true, false), 1, "{query}");
+        }
+        for query in [
+            "body:\"путешествия корабля\"",
+            "body:корабля.*",
+            "body:корабль -body:корабль",
+        ] {
+            assert_eq!(total(&f.reader, query, true, false), 0, "{query}");
+        }
+        assert_eq!(total(&f.reader, "body:корабль body:лодка", true, false), 0);
+        assert_eq!(total(&f.reader, "body:корабль body:лодка", true, true), 1);
+        let long = "a".repeat(41);
+        assert_eq!(total(&f.reader, &format!("body:{long}"), true, false), 0);
+        assert_eq!(
+            total(&f.reader, &format!("body:\"{long} {long}\""), true, false),
+            0
+        );
+        assert_eq!(
+            total(&f.reader, &format!("body:\"{long} корабля\""), true, false),
+            1
+        );
+        assert_eq!(
+            total(
+                &f.reader,
+                &format!("body:\"путешествия {long} корабля\""),
+                true,
+                false
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn stemming_respects_enabled_fields_and_language() {
+        for (body, xbody) in [(false, false), (true, false), (false, true), (true, true)] {
+            let f = fixture("en", body, xbody, "Example", "Description", "Running");
+            assert_eq!(
+                total(&f.reader, "body:running", false, false),
+                u64::from(body)
+            );
+            assert_eq!(total(&f.reader, "body:runs", true, false), u64::from(xbody));
+        }
+        let f = fixture("off", true, false, "Example", "Description", "Running");
+        assert_eq!(total(&f.reader, "body:running", false, false), 1);
     }
 }

@@ -12,6 +12,7 @@ mod genre_map;
 mod img_resizer;
 mod letter_replacer;
 mod log_reader;
+mod memory_budget;
 mod mtime_checker;
 mod query_tokenizer;
 mod sort;
@@ -37,6 +38,25 @@ fn main() -> ProcessResult {
         .parse_default_env()
         .init();
     debug!("{:?}", args);
+
+    let max_book_size_mb = match args.max_book_size {
+        Some(size) => size,
+        None => match std::env::var("PORCULA_MAX_BOOK_SIZE_MB") {
+            Ok(value) => match value.parse::<u64>() {
+                Ok(size) => size,
+                Err(_) => {
+                    return ProcessResult::ConfigError(
+                        "Invalid PORCULA_MAX_BOOK_SIZE_MB".to_string(),
+                    );
+                }
+            },
+            Err(_) => DEFAULT_MAX_BOOK_SIZE_MB,
+        },
+    };
+    let max_book_size = match max_book_size_mb.checked_mul(1024 * 1024) {
+        Some(size) if size > 0 && size < u64::MAX => size,
+        _ => return ProcessResult::ConfigError("Invalid maximum book size".to_string()),
+    };
 
     let index_path = Path::new(&args.index_dir).to_path_buf();
     //auto-create index directory when indexing
@@ -106,6 +126,7 @@ fn main() -> ProcessResult {
     let app = Application {
         index_settings,
         books_path,
+        max_book_size,
         index_path,
         book_formats,
         debug: args.debug,

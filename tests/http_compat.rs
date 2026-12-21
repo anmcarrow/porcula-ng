@@ -137,7 +137,23 @@ fn http_catalog_uses_root_urls() {
     zip.start_file("broken.epub", zip::write::SimpleFileOptions::default())
         .unwrap();
     zip.write_all(b"not an epub").unwrap();
+    zip.start_file("ignored.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"unsupported file").unwrap();
     zip.finish().unwrap();
+    let archive_path = books.join("books.zip");
+    let mut archive_bytes = std::fs::read(&archive_path).unwrap();
+    let ignored_offset = {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&archive_bytes)).unwrap();
+        let offset = archive
+            .by_name("ignored.txt")
+            .unwrap()
+            .data_start()
+            .unwrap();
+        offset as usize
+    };
+    archive_bytes[ignored_offset] ^= 0xff;
+    std::fs::write(&archive_path, archive_bytes).unwrap();
 
     let binary = env!("CARGO_BIN_EXE_porcula");
     let result = Command::new(binary)
@@ -151,7 +167,14 @@ fn http_catalog_uses_root_urls() {
             "--index-threads=1",
             "--memory-size=128",
             "--batch-size=16",
+            "--parse-memory-size=2",
+            "--pipeline-memory-size=2",
         ])
+        .env("RUST_LOG", "info")
+        .env("PORCULA_INDEX_MEMORY_MB", "invalid")
+        .env("PORCULA_INDEX_QUEUE_MB", "1")
+        .env("PORCULA_INDEX_PARSE_MB", "invalid")
+        .env("PORCULA_INDEX_PIPELINE_MB", "invalid")
         .output()
         .unwrap();
     assert!(
@@ -159,9 +182,119 @@ fn http_catalog_uses_root_urls() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Read queue memory budget: 1048576 bytes")
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Parsing memory budget: 2097152 bytes")
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Indexing pipeline memory budget: 2097152 bytes")
+    );
+    for (stemming, expected) in [(false, 0), (true, 1)] {
+        let mut command = Command::new(binary);
+        command.arg("--index-dir").arg(&index).arg("query");
+        if stemming {
+            command.arg("-x");
+        }
+        let output = command.arg("body:runs").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["total"], expected);
+    }
+    #[cfg(unix)]
+    {
+        let inherited = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        let log = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            log.contains(&format!("Indexing priority (nice): {}", inherited.max(10))),
+            "{log}"
+        );
+
+        let lower_priority = Command::new("nice")
+            .args(["-n", "15", binary, "--books-dir"])
+            .arg(&books)
+            .arg("--index-dir")
+            .arg(dir.join("low-priority-index"))
+            .args(["index", "--index-threads=16", "--memory-size=256"])
+            .env("RUST_LOG", "info")
+            .env("PORCULA_INDEX_PARSE_MB", "4")
+            .env("PORCULA_INDEX_PIPELINE_MB", "3")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&lower_priority.stderr);
+        assert!(lower_priority.status.success(), "{log}");
+        assert!(log.contains("Indexing workers: 16"), "{log}");
+        assert!(
+            log.contains("Parsing memory budget: 4194304 bytes"),
+            "{log}"
+        );
+        assert!(
+            log.contains("Indexing pipeline memory budget: 3145728 bytes"),
+            "{log}"
+        );
+        assert!(
+            log.contains(&format!(
+                "Indexing priority (nice): {}",
+                (inherited + 15).clamp(10, 19)
+            )),
+            "{log}"
+        );
+    }
+    let limited_books = dir.join("limited-books");
+    let limited_index = dir.join("limited-index");
+    std::fs::create_dir(&limited_books).unwrap();
+    let archive_path = limited_books.join("large.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive_path).unwrap());
+    zip.start_file("large.fb2", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        zip,
+        "<FictionBook><description><title-info><book-title>UniqueLimitTitle</book-title><lang>en</lang></title-info></description><body><p>{}</p></body></FictionBook>",
+        "padding ".repeat(140_000)
+    )
+    .unwrap();
+    zip.finish().unwrap();
+    for (limit, should_fail) in [(1, true), (2, false)] {
+        let output = Command::new(binary)
+            .arg("--books-dir")
+            .arg(&limited_books)
+            .arg("--index-dir")
+            .arg(&limited_index)
+            .arg(format!("--max-book-size={limit}"))
+            .args(["index", "--index-threads=1", "--memory-size=128"])
+            .env("LC_MESSAGES", "en")
+            .env("RUST_LOG", "info")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        assert_eq!(
+            log.contains("Book file size limit exceeded"),
+            should_fail,
+            "{log}"
+        );
+    }
+    let output = Command::new(binary)
+        .arg("--books-dir")
+        .arg(&limited_books)
+        .arg("--index-dir")
+        .arg(&limited_index)
+        .args(["query", "UniqueLimitTitle"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["total"], 1);
     let active_books = dir.join("active-books");
     std::fs::create_dir(&active_books).unwrap();
     std::fs::copy(books.join("books.zip"), active_books.join("books.zip")).unwrap();
+    std::fs::copy(archive_path, active_books.join("large.zip")).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -177,12 +310,19 @@ fn http_catalog_uses_root_urls() {
             active_books.to_str().unwrap(),
             "--index-dir",
             index.to_str().unwrap(),
+            "--max-book-size=1",
             "server",
             "--listen",
             &format!("127.0.0.1:{port}"),
+            "--search-max-window=10000",
+            "--search-max-page-size=1000",
         ])
         .current_dir(&dir)
         .env("LC_MESSAGES", "en_US.UTF-8")
+        .env("PORCULA_SEARCH_MAX_WINDOW", "invalid")
+        .env("PORCULA_SEARCH_MAX_PAGE_SIZE", "invalid")
+        .env("PORCULA_REQUEST_CONCURRENCY", "2")
+        .env("PORCULA_REQUEST_QUEUE", "0")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -194,6 +334,10 @@ fn http_catalog_uses_root_urls() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    assert_eq!(
+        request(server.port, "GET", "/book/large.zip/large.fb2").0,
+        413
+    );
 
     let (status, headers, body) = request(server.port, "GET", "/?query=Example");
     assert_eq!(status, 200);
@@ -332,7 +476,68 @@ fn http_catalog_uses_root_urls() {
         let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(result["total"], expected, "{formats}");
         assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+        let (status, _, body) = request(
+            server.port,
+            "GET",
+            &format!("{filtered_query}&formats={formats}&page_size=2&order=random"),
+        );
+        assert_eq!(status, 200);
+        let random: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(random["total"], expected, "{formats}");
+        assert_eq!(
+            random["matches"].as_array().unwrap().len(),
+            expected.min(2) as usize
+        );
+        if formats == "epub" {
+            assert!(random["matches"][0]["facet"].to_string().contains(".epub"));
+        }
     }
+    for order in [
+        "default",
+        "title",
+        "author",
+        "translator",
+        "sequence",
+        "random",
+    ] {
+        let (_, _, body) = request(
+            server.port,
+            "GET",
+            &format!("{filtered_query}&formats=fb2&order={order}&page_size=0"),
+        );
+        let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["total"], 2, "{order}");
+        assert_eq!(result["matches"].as_array().unwrap().len(), 0, "{order}");
+    }
+    assert_eq!(
+        request(
+            server.port,
+            "GET",
+            &format!("/search?query=Example&page_size=2&page={}", usize::MAX)
+        )
+        .0,
+        400
+    );
+    for path in [
+        "/search?query=Example&page_size=1001",
+        "/search?query=Example&page_size=20&page=500",
+        "/opds/search/title/Example/500",
+    ] {
+        assert_eq!(request(server.port, "GET", path).0, 400, "{path}");
+    }
+    assert_eq!(
+        request(
+            server.port,
+            "GET",
+            "/search?query=Example&page_size=20&page=499"
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        request(server.port, "GET", "/opds/search/title/Example/499").0,
+        200
+    );
     let (_, _, first) = request(
         server.port,
         "GET",
@@ -375,6 +580,34 @@ fn http_catalog_uses_root_urls() {
     assert_eq!(status, 200);
     let stemmed: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(stemmed["matches"].as_array().unwrap().len(), 1);
+    for (stemming, expected) in [(0, 0), (1, 1)] {
+        let (status, _, body) = request(
+            server.port,
+            "GET",
+            &format!("/search?query=body%3Aruns&stemming={stemming}"),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["total"],
+            expected
+        );
+    }
+    let (status, _, body) = request(
+        server.port,
+        "GET",
+        "/facet?path=%2Fauthor&query=body%3Aruns&stemming=1",
+    );
+    assert_eq!(status, 200);
+    let facets: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        facets
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|value| value.as_u64().unwrap())
+            .sum::<u64>(),
+        1
+    );
     let (status, _, body) = request(server.port, "GET", "/search?query=searchable");
     assert_eq!(status, 200);
     let epub_search: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -585,7 +818,9 @@ fn http_catalog_uses_root_urls() {
     }
     let (status, _, body) = request(server.port, "GET", "/indexupdate/info");
     assert_eq!(status, 200);
-    assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
+    let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(info["search_limits"]["max_page_size"], 1000);
+    assert_eq!(info["search_limits"]["max_window"], 10_000);
     for (method, path) in [
         ("GET", "/index/info"),
         ("GET", "/index/state"),

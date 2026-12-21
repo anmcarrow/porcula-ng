@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::cmd::*;
 use crate::fts::{IndexListDetails, IndexedFiles};
+use crate::memory_budget::{ByteBudget, Reservation};
 use crate::tr;
 use crate::types::Book;
 
@@ -78,6 +79,7 @@ enum BookState {
     #[default]
     Ignored,
     Invalid,
+    InvalidateWholeZip,
     WholeZip,
     Valid(Box<Book>),
 }
@@ -92,6 +94,32 @@ struct ParsedBook {
     time_to_parse: Duration,
     time_to_image: Duration,
     lang: String,
+    _queue_reservation: Option<Reservation>,
+}
+
+fn env_usize(name: &str) -> Result<Option<usize>, String> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|_| format!("Invalid {name}")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(format!("Invalid {name}: {error}")),
+    }
+}
+
+pub(super) fn configured_usize(cli: Option<usize>, env: &str) -> Result<Option<usize>, String> {
+    match cli {
+        Some(value) => Ok(Some(value)),
+        None => env_usize(env),
+    }
+}
+
+fn megabytes(value: usize, label: &str) -> Result<usize, String> {
+    value
+        .checked_mul(1024 * 1024)
+        .filter(|&bytes| bytes > 0)
+        .ok_or_else(|| format!("Invalid {label}"))
 }
 
 #[derive(Default)]
@@ -102,8 +130,37 @@ struct CommitStats {
     time_to_commit: Duration,
 }
 
+fn index_thread_count(requested: Option<usize>, available: usize, memory_size: usize) -> usize {
+    // Tantivy 0.27 requires at least 15 MB per indexing worker.
+    const MIN_MEMORY_PER_THREAD: usize = 15_000_000;
+    requested
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| available.min((memory_size / MIN_MEMORY_PER_THREAD).max(1)))
+}
+
+#[cfg(unix)]
+fn lower_index_priority() {
+    let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    if current < 10 && unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) } != 0 {
+        log::warn!(
+            "Could not lower indexing priority: {}",
+            std::io::Error::last_os_error()
+        );
+    } else {
+        let priority = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        info!("Indexing priority (nice): {priority}");
+    }
+}
+
+#[cfg(not(unix))]
+fn lower_index_priority() {
+    log::warn!("Lower indexing priority is not supported on this platform");
+}
+
 #[allow(clippy::cognitive_complexity)]
 pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
+    // Set priority before spawning workers so they inherit it.
+    lower_index_priority();
     let events: EventLog = if std::env::var("PORCULA_INDEX_EVENTS").as_deref() == Ok("1") {
         match OpenOptions::new()
             .create(true)
@@ -135,20 +192,96 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         }),
     );
     info!("Memory total: {}, free: {}", mem.total, mem.free);
-    let memory_size = match args.memory_size {
-        Some(x) => x * 1024 * 1024, //MB->bytes
+    let available_memory = super::resource_limits::available_memory(mem.free.0);
+    if available_memory < mem.free.0 {
+        info!("Available memory after cgroup limits: {available_memory} bytes");
+    }
+    let available_memory = usize::try_from(available_memory).unwrap_or(usize::MAX);
+    let settings = || -> Result<_, String> {
+        let memory_size = configured_usize(args.memory_size, "PORCULA_INDEX_MEMORY_MB")?
+            .map(|x| megabytes(x, "index memory size"))
+            .transpose()?;
+        let batch_size = configured_usize(args.batch_size, "PORCULA_INDEX_BATCH_MB")?
+            .map(|x| megabytes(x, "batch size"))
+            .transpose()?;
+        let queue_memory_size = configured_usize(args.queue_memory_size, "PORCULA_INDEX_QUEUE_MB")?
+            .map(|x| megabytes(x, "queue memory size"))
+            .transpose()?;
+        let parse_memory_size = configured_usize(args.parse_memory_size, "PORCULA_INDEX_PARSE_MB")?
+            .map(|x| megabytes(x, "parsing memory size"))
+            .transpose()?;
+        let pipeline_memory_size =
+            configured_usize(args.pipeline_memory_size, "PORCULA_INDEX_PIPELINE_MB")?
+                .map(|x| megabytes(x, "pipeline memory size"))
+                .transpose()?;
+        let read_threads =
+            configured_usize(args.read_threads, "PORCULA_INDEX_READ_THREADS")?.unwrap_or(1);
+        if read_threads == 0 {
+            return Err("Read worker count must be greater than zero".to_string());
+        }
+        let cover_max_pixels = configured_usize(args.cover_max_pixels, "PORCULA_COVER_MAX_PIXELS")?
+            .unwrap_or(32_000_000);
+        if cover_max_pixels == 0 {
+            return Err("Invalid cover pixel limit".to_string());
+        }
+        let cover_max_alloc = configured_usize(args.cover_max_alloc, "PORCULA_COVER_MAX_ALLOC_MB")?
+            .map(|x| megabytes(x, "cover decoder memory budget"))
+            .transpose()?
+            .unwrap_or(128 * 1024 * 1024);
+        Ok((
+            memory_size,
+            batch_size,
+            queue_memory_size,
+            parse_memory_size,
+            pipeline_memory_size,
+            read_threads,
+            configured_usize(args.read_queue, "PORCULA_INDEX_READ_QUEUE")?.unwrap_or(64),
+            configured_usize(args.index_threads, "PORCULA_INDEX_THREADS")?,
+            crate::img_resizer::CoverLimits {
+                max_pixels: cover_max_pixels,
+                max_alloc: cover_max_alloc,
+            },
+        ))
+    };
+    let (
+        configured_memory,
+        configured_batch,
+        configured_queue,
+        configured_parse,
+        configured_pipeline,
+        read_threads,
+        read_queue,
+        configured_threads,
+        cover_limits,
+    ) = match settings() {
+        Ok(settings) => settings,
+        Err(error) => return ProcessResult::ConfigError(error),
+    };
+    let memory_size = match configured_memory {
+        Some(x) => x,
         None => {
             debug!("using 1/4 of free memory as heap");
-            (mem.free.0 as usize) / 4
+            available_memory / 4
         }
     };
-    let batch_size = match args.batch_size {
-        Some(x) => x * 1024 * 1024, //MB->bytes
+    let batch_size = match configured_batch {
+        Some(x) => x,
         None => {
-            debug!("using 1/4 of free memory as batch size");
-            (mem.free.0 as usize) / 4
+            debug!("using up to 128 MiB as batch size");
+            (available_memory / 4).min(128 * 1024 * 1024)
         }
     };
+    let queue_memory_size = configured_queue
+        .unwrap_or_else(|| (memory_size / 4).clamp(8 * 1024 * 1024, 128 * 1024 * 1024));
+    let parse_memory_size = configured_parse.unwrap_or(queue_memory_size);
+    let pipeline_memory_size = configured_pipeline
+        .unwrap_or_else(|| (memory_size / 4).clamp(4 * 1024 * 1024, 128 * 1024 * 1024));
+    let available_threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let index_threads = index_thread_count(configured_threads, available_threads, memory_size);
+    info!("Indexing workers: {index_threads} (available CPUs: {available_threads})");
+    info!("Read queue memory budget: {queue_memory_size} bytes");
+    info!("Parsing memory budget: {parse_memory_size} bytes");
+    info!("Indexing pipeline memory budget: {pipeline_memory_size} bytes");
 
     let genre_map = match app.load_genre_map() {
         Ok(x) => x,
@@ -200,7 +333,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     );
     debug!(
         "read threads={} read queue={} index threads={:?} heap={} batch={}",
-        args.read_threads, args.read_queue, args.index_threads, memory_size, batch_size,
+        read_threads, read_queue, index_threads, memory_size, batch_size,
     );
     //save settings with index
     debug!("store settings in {}", app.index_path.display());
@@ -212,13 +345,18 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         }
     }
     //open index
-    let mut book_writer = crate::fts::BookWriter::new(
+    let canceled = Arc::new(AtomicBool::new(false));
+    let mut book_writer = match crate::fts::BookWriter::new(
         &app.index_path,
         &app.index_settings.stemmer,
-        args.index_threads,
+        Some(index_threads),
         memory_size,
-    )
-    .unwrap();
+        Arc::new(ByteBudget::new(pipeline_memory_size)),
+        Arc::clone(&canceled),
+    ) {
+        Ok(writer) => writer,
+        Err(error) => return ProcessResult::IndexError(error.to_string()),
+    };
     debug!("merge policy: {}", book_writer.debug_merge_policy());
 
     //enforce reindex of books inside specified files
@@ -261,7 +399,6 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     }
 
     //exit nicely if user press Ctrl+C (*nix and Windows)
-    let canceled = Arc::new(AtomicBool::new(false));
     let c = canceled.clone();
     let signal_events = events.clone();
     ctrlc::set_handler(move || {
@@ -271,7 +408,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     })
     .expect("Error setting Ctrl-C handler");
 
-    let (send_book, recv_book) = crossbeam_channel::bounded::<ParsedBook>(args.read_queue);
+    let (send_book, recv_book) = crossbeam_channel::bounded::<ParsedBook>(read_queue);
+    let queue_budget = Arc::new(ByteBudget::new(queue_memory_size));
+    let parse_budget = Arc::new(ByteBudget::new(parse_memory_size));
 
     //main commit-thread + auxiliary cancel-thread
     crossbeam_utils::thread::scope(|scope| {
@@ -312,6 +451,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         let commit_thread = scope.spawn(move |_| {
             let mut stats = CommitStats::default();
             let mut uncommited_size = 0;
+            let mut failed_archives = HashSet::new();
             for entry in recv_book.iter() {
                 if commit_canceled.load(Ordering::SeqCst) {
                     break;
@@ -326,12 +466,14 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             opts_body,
                             opts_xbody,
                         ) {
-                            Ok(_) => {
+                            Ok(true) => {
                                 stats.book_indexed += 1;
                                 uncommited_size += entry.parsed_size;
                             }
+                            Ok(false) => break,
                             Err(e) => {
                                 stats.error_count += 1;
+                                failed_archives.insert(entry.zipfile.clone());
                                 emit_event(&commit_events, "index_error", serde_json::json!({
                                     "archive": entry.zipfile, "file": entry.filename, "error": e.to_string()
                                 }));
@@ -346,10 +488,16 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             }
                         }
                     }
-                    BookState::WholeZip => {
-                        book_writer
+                    BookState::InvalidateWholeZip => {
+                        book_writer.unmark_zipfile_as_indexed(&entry.zipfile);
+                    }
+                    BookState::WholeZip if !failed_archives.contains(&entry.zipfile) => {
+                        let marked = book_writer
                             .mark_zipfile_as_indexed(&entry.zipfile, entry.parsed_size as u64)
                             .unwrap();
+                        if !marked {
+                            break;
+                        }
                     }
                     _ => (),
                 }
@@ -426,14 +574,36 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                 tr!["read archive", "читаем архив"],
                 &zipfile
             );
-            let reader = std::fs::File::open(entry.path()).unwrap();
-            let zip = zip::ZipArchive::new(reader).unwrap();
+            if delta && !args.file.is_empty() {
+                send_book
+                    .send(ParsedBook {
+                        state: BookState::InvalidateWholeZip,
+                        zipfile: zipfile.to_string(),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+            let zip = match std::fs::File::open(entry.path())
+                .map_err(|error| error.to_string())
+                .and_then(|reader| zip::ZipArchive::new(reader).map_err(|error| error.to_string()))
+            {
+                Ok(zip) => zip,
+                Err(message) => {
+                    emit_event(&events, "parse_error", serde_json::json!({
+                        "archive": zipfile, "file": "", "error": message
+                    }));
+                    error!("{zipfile} -> {message}");
+                    gstats.error_count += 1;
+                    continue;
+                }
+            };
             let file_count = zip.len();
-            let part_size = file_count / args.read_threads;
-            let partitions: Vec<(usize, usize)> = (0..args.read_threads)
+            let partition_count = read_threads.min(file_count.max(1));
+            let part_size = file_count / partition_count;
+            let partitions: Vec<(usize, usize)> = (0..partition_count)
                 .map(|i| {
                     let first = i * part_size;
-                    let last = if i == args.read_threads - 1 {
+                    let last = if i == partition_count - 1 {
                         file_count
                     } else {
                         first + part_size
@@ -444,9 +614,22 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
             let zip_stats: ProcessStats = partitions
                 .into_par_iter()
                 .map(|(first, last)| {
-                    let reader = std::fs::File::open(entry.path()).unwrap();
-                    let mut zip = zip::ZipArchive::new(reader).unwrap();
                     let mut stats = ProcessStats::default();
+                    let mut zip = match std::fs::File::open(entry.path())
+                        .map_err(|error| error.to_string())
+                        .and_then(|reader| {
+                            zip::ZipArchive::new(reader).map_err(|error| error.to_string())
+                        }) {
+                        Ok(zip) => zip,
+                        Err(message) => {
+                            emit_event(&events, "parse_error", serde_json::json!({
+                                "archive": zipfile, "file": "", "error": message
+                            }));
+                            error!("{zipfile} -> {message}");
+                            stats.error_count += 1;
+                            return stats;
+                        }
+                    };
                     if debug {
                         stats.langs = Some(LangStats::new());
                     }
@@ -454,7 +637,18 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                         if canceled.load(Ordering::SeqCst) {
                             break;
                         }
-                        let mut file = zip.by_index(i).unwrap();
+                        let file = match zip.by_index(i) {
+                            Ok(file) => file,
+                            Err(error) => {
+                                let message = error.to_string();
+                                emit_event(&events, "parse_error", serde_json::json!({
+                                    "archive": zipfile, "file": i, "error": message
+                                }));
+                                error!("{zipfile}/#{i} -> {message}");
+                                stats.error_count += 1;
+                                continue;
+                            }
+                        };
                         stats.book_total += 1;
                         stats.packed_size += file.compressed_size() as usize;
                         stats.unpacked_size += file.size() as usize;
@@ -482,10 +676,14 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                             process_book = false;
                         }
                         if process_book {
-                            if file_extension(&filename) == ".epub"
-                                && file.size() > crate::epub_parser::MAX_EPUB_SIZE
+                            if file.is_dir()
+                                || !book_formats.contains_key(file_extension(&filename).as_str())
                             {
-                                let message = "EPUB file size limit exceeded";
+                                stats.book_ignored += 1;
+                                continue;
+                            }
+                            if file.size() > app.max_book_size {
+                                let message = "Book file size limit exceeded";
                                 emit_event(&events, "parse_error", serde_json::json!({
                                     "archive": zipfile, "file": filename, "error": message
                                 }));
@@ -493,11 +691,38 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                                 stats.error_count += 1;
                                 continue;
                             }
+                            // Parsing may retain both the decompressed bytes and derived text.
+                            let estimated_parse_bytes = usize::try_from(file.size())
+                                .unwrap_or(usize::MAX)
+                                .saturating_mul(4)
+                                .max(1);
+                            let Some(parse_reservation) =
+                                parse_budget.reserve(estimated_parse_bytes, &canceled)
+                            else {
+                                break;
+                            };
                             let zt = Instant::now();
-                            let mut data = Vec::with_capacity(file.size() as usize);
-                            file.read_to_end(&mut data).unwrap();
+                            let mut data = Vec::new();
+                            let read = file
+                                .take(app.max_book_size + 1)
+                                .read_to_end(&mut data);
                             stats.time_to_unzip += zt.elapsed();
-                            let parsed_book = process_file(
+                            let read_error = match read {
+                                Err(error) => Some(error.to_string()),
+                                Ok(_) if data.len() as u64 > app.max_book_size => {
+                                    Some("Book file size limit exceeded".to_string())
+                                }
+                                Ok(_) => None,
+                            };
+                            if let Some(message) = read_error {
+                                emit_event(&events, "parse_error", serde_json::json!({
+                                    "archive": zipfile, "file": filename, "error": message
+                                }));
+                                error!("{}/{} -> {}", zipfile, filename, message);
+                                stats.error_count += 1;
+                                continue;
+                            }
+                            let mut parsed_book = process_file(
                                 zipfile,
                                 &filename,
                                 data.as_ref(),
@@ -505,7 +730,10 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                                 book_formats,
                                 opts,
                                 &events,
+                                cover_limits,
                             );
+                            drop(data);
+                            drop(parse_reservation);
                             stats.parsed_size += parsed_book.parsed_size;
                             stats.time_to_parse += parsed_book.time_to_parse;
                             stats.time_to_image += parsed_book.time_to_image;
@@ -516,6 +744,11 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                                 BookState::Invalid => stats.error_count += 1,
                                 BookState::Ignored => stats.book_ignored += 1,
                                 BookState::Valid(_) => {
+                                    parsed_book._queue_reservation = queue_budget
+                                        .reserve(parsed_book.parsed_size, &canceled);
+                                    if parsed_book._queue_reservation.is_none() {
+                                        break;
+                                    }
                                     send_book.send(parsed_book).unwrap_or_else(|e| {
                                         if !canceled.load(Ordering::SeqCst) {
                                             panic!("Error queueing book to index: {}", e);
@@ -529,7 +762,7 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
                     stats
                 })
                 .reduce(ProcessStats::default, |a, b| a + b);
-            if !canceled.load(Ordering::SeqCst) {
+            if !canceled.load(Ordering::SeqCst) && zip_stats.error_count == 0 {
                 send_book
                     .send(ParsedBook {
                         state: BookState::WholeZip,
@@ -624,9 +857,9 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
         );
         if debug {
             debug!("Commits: {}", cstats.commits_count);
-            let ue = gstats.time_to_unzip.as_millis() / args.read_threads as u128;
-            let pe = gstats.time_to_parse.as_millis() / args.read_threads as u128;
-            let ie = gstats.time_to_image.as_millis() / args.read_threads as u128;
+            let ue = gstats.time_to_unzip.as_millis() / read_threads as u128;
+            let pe = gstats.time_to_parse.as_millis() / read_threads as u128;
+            let ie = gstats.time_to_image.as_millis() / read_threads as u128;
             let ce = cstats.time_to_commit.as_millis();
             debug!(
                 "unpacking {}%, parse {}%, image resize {}%, commit {}%",
@@ -645,6 +878,16 @@ pub fn run_index(args: &IndexArgs, app: Application) -> ProcessResult {
     })
     .unwrap();
     ProcessResult::Ok
+}
+
+#[test]
+fn index_threads_respect_available_cpus_memory_and_override() {
+    assert_eq!(index_thread_count(None, 16, 512 * 1024 * 1024), 16);
+    assert_eq!(index_thread_count(None, 16, 128 * 1024 * 1024), 8);
+    assert_eq!(index_thread_count(None, 4, 512 * 1024 * 1024), 4);
+    assert_eq!(index_thread_count(None, 16, 1), 1);
+    assert_eq!(index_thread_count(Some(2), 16, 512 * 1024 * 1024), 2);
+    assert_eq!(index_thread_count(Some(0), 16, 512 * 1024 * 1024), 16);
 }
 
 // extract number from string and left-pad it
@@ -698,6 +941,7 @@ fn process_file<F>(
     book_formats: &BookFormats,
     opts: &ParseOpts,
     events: &EventLog,
+    cover_limits: crate::img_resizer::CoverLimits,
 ) -> ParsedBook
 where
     F: Fn(&str) -> bool,
@@ -727,6 +971,7 @@ where
                             img.as_slice(),
                             COVER_IMAGE_WIDTH,
                             COVER_IMAGE_HEIGHT,
+                            cover_limits,
                         ) {
                             Ok(resized) => b.cover_image = Some(resized),
                             Err(e) => {

@@ -12,6 +12,7 @@ mod http;
 mod index;
 mod opds;
 mod query;
+mod resource_limits;
 mod server;
 pub use self::facet::run_facet;
 pub use self::index::run_index;
@@ -29,6 +30,7 @@ pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8083"; // public TCP address
 pub const DEFAULT_QUERY_LIMIT: usize = 20;
 pub const DEFAULT_LANGUAGE: &str = "any";
 pub const DEFAULT_ASSETS_DIR: &str = "static";
+pub const DEFAULT_MAX_BOOK_SIZE_MB: u64 = 256;
 pub const GENRE_MAP_FILENAME: &str = "genre-map.txt";
 const APP_VERSION: &str = env!("PORCULA_VERSION");
 
@@ -130,6 +132,11 @@ pub struct AppArgs {
     #[clap(short, long, help=tr!("Books directory, read only",
     "Каталог с книгами, только чтение"))]
     pub books_dir: Option<String>,
+    #[clap(long, global = true, value_name = "MB", help=tr!(
+        "Maximum uncompressed book size in MiB",
+        "Максимальный размер распакованной книги в МиБ"
+    ))]
+    pub max_book_size: Option<u64>,
     #[clap(subcommand)]
     pub command: Option<Command>,
 }
@@ -177,12 +184,18 @@ pub struct IndexArgs {
     pub stemmer: Option<String>,
     #[clap(short, long, help=tr!("Memory size", "Размер памяти"), value_name = "MB")]
     pub memory_size: Option<usize>,
-    #[clap(short, long, help=tr!("Number of indexing workers", "Число потоков индексирования"))]
+    #[clap(short, long, help=tr!("Number of indexing workers (default: available CPUs, limited by memory)", "Число потоков индексирования (по умолчанию: доступные CPU с учётом памяти)"))]
     pub index_threads: Option<usize>,
-    #[clap(short, long, default_value_t = 1, help=tr!("Number of read workers", "Число потоков чтения"))]
-    pub read_threads: usize,
-    #[clap(short='q', long, default_value_t=64, help=tr!("Length of read queue", "Длина очереди чтения"))]
-    pub read_queue: usize,
+    #[clap(short, long, help=tr!("Number of read workers (default: 1)", "Число потоков чтения (по умолчанию: 1)"))]
+    pub read_threads: Option<usize>,
+    #[clap(short='q', long, help=tr!("Length of read queue (default: 64)", "Длина очереди чтения (по умолчанию: 64)"))]
+    pub read_queue: Option<usize>,
+    #[clap(long, value_name="MB", help=tr!("Read queue memory budget in MiB", "Бюджет памяти очереди чтения в МиБ"))]
+    pub queue_memory_size: Option<usize>,
+    #[clap(long, value_name="MB", help=tr!("Concurrent parsing memory budget in MiB", "Бюджет памяти параллельного разбора в МиБ"))]
+    pub parse_memory_size: Option<usize>,
+    #[clap(long, value_name="MB", help=tr!("Indexing pipeline memory budget in MiB", "Бюджет памяти очереди индексирования в МиБ"))]
+    pub pipeline_memory_size: Option<usize>,
     #[clap(short='B', long, help=tr!("Batch size between commits","Размер данных между сохранениями"), value_name="MB")]
     pub batch_size: Option<usize>,
     #[clap(long, help=tr!("Index book's body", "Индексировать текст книги (без учёта склонения)"), value_name="on|off")]
@@ -193,17 +206,33 @@ pub struct IndexArgs {
     pub annotation: Option<OnOff>,
     #[clap(long, help=tr!("Extract book's cover image", "Извлекать обложку книги"), value_name="on|off")]
     pub cover: Option<OnOff>,
+    #[clap(long, help=tr!("Maximum cover image pixels", "Максимальное число пикселей обложки"))]
+    pub cover_max_pixels: Option<usize>,
+    #[clap(long, value_name="MB", help=tr!("Cover decoder memory budget in MiB", "Бюджет памяти декодера обложки в МиБ"))]
+    pub cover_max_alloc: Option<usize>,
 }
 
 #[derive(Args, Debug)]
 pub struct ServerArgs {
     #[clap(short, long, default_value = DEFAULT_LISTEN_ADDR, help=tr!("Listen address", "Адрес сервера"), value_name = "ADDRESS:PORT")]
     pub listen: String,
+    #[clap(long, help=tr!("Maximum search page size", "Максимальное число результатов на странице"))]
+    pub search_max_page_size: Option<usize>,
+    #[clap(long, help=tr!("Maximum search result window", "Максимальная глубина результатов поиска"))]
+    pub search_max_window: Option<usize>,
+    #[clap(long, help=tr!("Maximum concurrent expensive requests", "Максимальное число одновременно выполняемых ресурсоёмких запросов"))]
+    pub request_concurrency: Option<usize>,
+    #[clap(long, help=tr!("Maximum waiting expensive requests", "Максимальное число ожидающих ресурсоёмких запросов"))]
+    pub request_queue: Option<usize>,
 }
 impl Default for ServerArgs {
     fn default() -> Self {
         ServerArgs {
             listen: DEFAULT_LISTEN_ADDR.into(),
+            search_max_page_size: None,
+            search_max_window: None,
+            request_concurrency: None,
+            request_queue: None,
         }
     }
 }
@@ -261,12 +290,20 @@ pub struct IndexSettings {
 pub struct IndexInfo {
     pub count: usize, //book count
     pub settings: IndexSettings,
+    pub search_limits: SearchLimits,
+}
+
+#[derive(Serialize, Clone, Copy)]
+pub struct SearchLimits {
+    pub max_page_size: usize,
+    pub max_window: usize,
 }
 
 pub struct Application {
     pub index_settings: IndexSettings,
     pub index_path: PathBuf,
     pub books_path: PathBuf,
+    pub max_book_size: u64,
     pub book_formats: BookFormats,
     pub debug: bool,
 }
