@@ -6,6 +6,8 @@
 [![Container: GHCR](https://img.shields.io/badge/container-GHCR-blue?logo=docker)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
+[Project website](https://anmcarrow.github.io/porcula-ng/)
+
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
 (FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
 
