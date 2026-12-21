@@ -38,7 +38,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           image="ghcr.io/${REPOSITORY,,}"
-          base_version="$(cargo pkgid --locked | sed 's/.*#//')"
+          base_version="$(cargo pkgid --locked | sed 's/.*[#@]//')"
           case "$base_version" in
             *[-+]*) echo "Not a stable version: $base_version" >&2; exit 1 ;;
           esac
