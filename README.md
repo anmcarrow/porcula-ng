@@ -1,20 +1,20 @@
 ![](./static/logo.png)
 # Porcula-NG
 
+[![Stable build](https://github.com/anmcarrow/porcula-ng/actions/workflows/stable-image.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/stable-image.yml)
 [![Dev build](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml/badge.svg?branch=dev)](https://github.com/anmcarrow/porcula-ng/actions/workflows/dev-image.yml)
 [![RustSec audit](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/anmcarrow/porcula-ng/actions/workflows/security.yml?query=branch%3Amain)
 [![Container: GHCR](https://img.shields.io/badge/container-GHCR-blue?logo=docker)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 [Get started](https://anmcarrow.github.io/porcula-ng/guide/) ·
-[Container image (dev)](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng) ·
+[Stable container image](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng) ·
 [Documentation](#index-a-library) ·
 [Project website](https://anmcarrow.github.io/porcula-ng/)
 
-The published container image is a development build. The local Compose
-indexer runs a full reindex and clears the selected index volume; use a
-separate test project. For network access, protect the backend with an
-external reverse proxy providing authentication and HTTPS.
+The local Compose indexer runs a full reindex and clears the selected index
+volume; use a separate test project. For network access, protect the backend
+with an external reverse proxy providing authentication and HTTPS.
 
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
 (FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
@@ -305,7 +305,15 @@ the password. Authentication is not provided by Porcula itself.
 
 ## Containers and local testing
 
-The dev image is published at
+The stable image is built from `main` for `linux/amd64` and published as
+[`ghcr.io/anmcarrow/porcula-ng:latest`](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng)
+and `:stable`. Each build also has a `main-sha-<full commit SHA>` tag.
+
+```sh
+docker pull ghcr.io/anmcarrow/porcula-ng:latest
+```
+
+The separate development image is published at
 [`ghcr.io/anmcarrow/porcula-ng:dev`](https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng).
 Each published dev build also has a `sha-<full commit SHA>` tag.
 
