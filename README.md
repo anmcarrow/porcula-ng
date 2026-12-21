@@ -13,8 +13,9 @@
 [Project website](https://anmcarrow.github.io/porcula-ng/)
 
 Porcula-NG is a Rust server application for indexing, searching and loading e-books from your local collection of FictionBook
-(FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, memory-limited and fast alternative for a more complex and resource-consuming "home e-library" selfhosted services.
+(FB2) and EPUB files stored in ZIP archives (like [Better Gutenberg](https://bettergutenberg.org/) archive, for example). It provides full-text search, an OPDS API, a minimal web interface and in-browser book viewer.  It created and developing as a small, fast, and efficient alternative for a more complex and fancy "the ultimate home e-library" selfhosted services.
 
+- **Utility first, complexity later.** The main focus of this app is speed and simplicity – clean layouts, no expensive features like personal bookmarks, multi-accounting and external sources of covers. Porcula-NG developed just to do the two things – search & provide ebooks, but for doing it good. 
 - **Search inside books, not just their catalogue metadata.** Unlike a metadata-only cataloguing programs (see [here](https://github.com/topics/inpx)), Porcula can build its own full-text index of ebooks' content, alongside titles, authors and annotations. So you can search not only in metadata but also in books' content itself.
 - **Minimal footprints, maximum performance.** Porcula can live on less than 10MB RAM while not indexing or a big search queues, and trying to untilize all of the CPU cores inside the provided limits on indexing stage. The overal memory limits for service can be set by user.
 
@@ -34,7 +35,7 @@ GitHub Actions workflow runs on Linux; it does not yet test macOS.
 ![](./docs/images/screenshot.png)
 
 - Index FB2 and EPUB books in ZIP archives, including titles, authors, annotations and
-  book text.
+  (optional, resources' consuming) book text.
 - Search book text and metadata using a partially Lucene-compatible syntax,
   with optional stemming.
 - Browse authors and genres through the web UI or an OPDS client.
