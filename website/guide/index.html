@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Get started with Porcula-NG, a self-hosted ebook library.">
+  <title>Get started — Porcula-NG</title>
+  <link rel="icon" href="../assets/logo.png">
+  <link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="../" aria-label="Porcula-NG home"><img src="../assets/logo.png" width="44" height="44" alt=""><span>porcula<span class="brand-suffix">-ng</span></span></a>
+      <nav aria-label="Main navigation"><a href="../#features">Features</a><a href="./" aria-current="page">Get started</a><a class="nav-github" href="https://github.com/anmcarrow/porcula-ng">GitHub <span aria-hidden="true">↗</span></a></nav>
+    </div>
+  </header>
+  <main id="main" class="shell guide-layout">
+    <div class="guide-intro"><p class="eyebrow">THE PRACTICAL PART</p><h1>A home for<br><em>your books.</em></h1><p class="lead">From a ZIP archive to a searchable library. These steps use the repository's local Docker Compose setup.</p><a class="text-link" href="https://github.com/anmcarrow/porcula-ng/blob/main/README.md">Read the complete documentation ↗</a></div>
+    <div class="guide-content">
+      <section id="before"><p class="eyebrow">BEFORE YOU BEGIN</p><h2>What you need</h2><p>Docker with Compose, Git, and ZIP archives containing FB2 or EPUB books. Allow disk space for both the index and temporary indexing files.</p><p>The provided Compose configuration is intended for local testing, not production. It uses separate named volumes for copied books and the index, and binds the service to localhost.</p></section>
+      <section id="setup"><p class="eyebrow">01 / SET UP</p><h2>Get the project</h2><pre><code>git clone --branch main https://github.com/anmcarrow/porcula-ng.git
+cd porcula-ng
+mkdir -p testing_data</code></pre><p>Place copies of your test ZIP archives in <code>testing_data/</code>. The loader copies these into a Docker volume; later changes to the directory are not automatically synchronized.</p></section>
+      <section id="index"><p class="eyebrow">02 / INDEX</p><h2>Build your library</h2><p>Build the image and load the archives:</p><pre><code>docker compose build app
+docker compose create test-data-loader
+docker compose cp testing_data/. test-data-loader:/books
+docker compose run --rm --no-deps test-data-loader
+docker compose rm -f test-data-loader</code></pre><p class="notice"><strong>Before indexing:</strong> the next command runs a full reindex and clears the selected Compose project's index volume. Use a separate project for testing and never point it at an index you need to keep.</p><pre><code>docker compose run --rm indexer
+docker compose up -d app</code></pre><p>Open <a href="http://127.0.0.1:8083/">http://127.0.0.1:8083/</a>. For an OPDS client on the same host, use <code>http://127.0.0.1:8083/opds</code>.</p></section>
+      <section id="operate"><p class="eyebrow">03 / OPERATE</p><h2>Keep it yours</h2><p>Porcula does not provide authentication, authorization, or TLS. Keep the backend inaccessible to untrusted networks and use an external reverse proxy for HTTPS and access control on all routes.</p><p>Memory and disk requirements depend on your books, index settings and workload. See the <a href="https://github.com/anmcarrow/porcula-ng/blob/main/README.md#resource-limits">resource measurements and their limitations</a>, <a href="https://github.com/anmcarrow/porcula-ng/blob/main/README.md#index-a-library">indexing options</a>, and <a href="https://github.com/anmcarrow/porcula-ng/blob/main/README.md#security">security guidance</a>. Before reindexing, back up the index while the server and indexer are stopped, or use a consistent filesystem snapshot.</p><p>The published <a href="https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng">GHCR <code>dev</code> image</a> is a development build; it can differ from the stable <code>main</code> branch described here. Check the documentation for the version you run.</p></section>
+      <a class="button button-primary" href="../">← Back to the homepage</a>
+    </div>
+  </main>
+  <footer class="shell footer"><p><strong>porcula-ng</strong> <span>·</span> A small home for a big library.</p><div><a href="https://github.com/anmcarrow/porcula-ng/pkgs/container/porcula-ng">GHCR</a><a href="https://github.com/anmcarrow/porcula-ng/blob/main/LICENSE">License</a><a href="https://github.com/anmcarrow/porcula-ng">GitHub ↗</a></div></footer>
+</body>
+</html>
