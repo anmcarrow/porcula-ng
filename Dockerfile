@@ -11,10 +11,13 @@ ENV CARGO_BUILD_JOBS=${PORCULA_BUILD_JOBS} \
 
 COPY Cargo.toml Cargo.lock ./
 COPY build.rs ./
-# Prime the dependency cache without tying it to application sources.
-RUN mkdir src \
+# The placeholder uses no dependencies; retain Cargo's lint for the real build.
+RUN cp Cargo.toml /tmp/porcula-Cargo.toml \
+    && printf '\n[lints.cargo]\nunused_dependencies = "allow"\n' >> Cargo.toml \
+    && mkdir src \
     && printf 'fn main() {}\n' > src/main.rs \
     && cargo build --release --locked \
+    && mv /tmp/porcula-Cargo.toml Cargo.toml \
     && rm src/main.rs
 
 COPY src ./src
